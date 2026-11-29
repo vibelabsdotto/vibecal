@@ -76,6 +76,8 @@ export const booker = {
     slotTakenHint: "Bitte wähle eine andere Uhrzeit.",
     calendarUnavailable: "Der Kalender ist gerade nicht erreichbar. Versuch es gleich noch einmal.",
     rateLimited: "Zu viele Anfragen. Warte einen Moment und versuch es dann noch einmal.",
+    bookingLimit: "Für diese E-Mail-Adresse oder bei dieser Person sind gerade zu viele Buchungen offen. Versuch es später noch einmal.",
+    captchaFailed: "Die Sicherheitsprüfung ist fehlgeschlagen. Bitte bestätige sie erneut.",
     notFound: "Diese Terminart gibt es nicht mehr.",
     conflict: "Diese Buchung kann nicht mehr geändert werden.",
     network: "Keine Verbindung. Prüfe deine Internetverbindung.",

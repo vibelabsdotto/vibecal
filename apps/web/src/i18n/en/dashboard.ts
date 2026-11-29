@@ -66,6 +66,7 @@ export const dashboard: DashboardDictionary = {
     rescheduled: (count: number) => (count === 1 ? "Rescheduled once" : `Rescheduled ${count}×`),
     cancelledByHost: "Cancelled by you",
     cancelledByAttendee: "Cancelled by guest",
+    googleSyncPending: "Google event was not removed — remove it manually or reconnect Google.",
     reason: "Reason",
     notes: "Notes",
     timesIn: (timeZone: string) => `Times in ${timeZone}`,

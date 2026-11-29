@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarCheck, CalendarX, History, Video, X } from "lucide-react";
+import { CalendarCheck, CalendarX, History, TriangleAlert, Video, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -214,6 +214,12 @@ function BookingRow({ booking, user, status, onCancel }: { booking: Booking; use
         {booking.status === "cancelled" && booking.cancellationReason && (
           <p className="mt-1 text-sm break-words text-muted-foreground">
             {t.dashboard.bookings.reason}: {booking.cancellationReason}
+          </p>
+        )}
+        {booking.googleSyncPending && (
+          <p className="mt-1 flex items-start gap-1.5 text-sm text-destructive">
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            {t.dashboard.bookings.googleSyncPending}
           </p>
         )}
       </div>

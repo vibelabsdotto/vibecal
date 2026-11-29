@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/client";
+import { turnstileSiteKey } from "@/lib/env";
+import { Turnstile } from "./turnstile";
 
 export type BookingDetails = { name: string; email: string; notes: string; website: string };
 export type BookingFieldErrors = Partial<Record<"name" | "email" | "notes", string>>;
@@ -24,16 +26,35 @@ type Props = {
   autoFocus: boolean;
   onBack: () => void;
   onSubmit: () => void;
+  /** Current Turnstile token (only used when NEXT_PUBLIC_TURNSTILE_SITE_KEY is set). */
+  captchaToken: string | null;
+  /** Changing it remounts the widget for a fresh single-use token. */
+  captchaNonce: number;
+  onCaptchaToken: (token: string | null) => void;
 };
 
-/** Booking form step: name, email, notes and the hidden `website` honeypot. */
-export function BookingForm({ values, onChange, errors, formError, submitting, rescheduling, autoFocus, onBack, onSubmit }: Props) {
-  const { t } = useI18n();
+/** Booking form step: name, email, notes, the hidden `website` honeypot and the optional Turnstile widget. */
+export function BookingForm({
+  values,
+  onChange,
+  errors,
+  formError,
+  submitting,
+  rescheduling,
+  autoFocus,
+  onBack,
+  onSubmit,
+  captchaToken,
+  captchaNonce,
+  onCaptchaToken,
+}: Props) {
+  const { t, locale } = useI18n();
+  const captchaPending = turnstileSiteKey !== null && captchaToken === null;
   const set = (field: keyof BookingDetails) => (event: { target: { value: string } }) => onChange({ ...values, [field]: event.target.value });
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!submitting) onSubmit();
+    if (!submitting && !captchaPending) onSubmit();
   }
 
   return (
@@ -99,6 +120,8 @@ export function BookingForm({ values, onChange, errors, formError, submitting, r
         </div>
       </FieldGroup>
 
+      {turnstileSiteKey && <Turnstile key={captchaNonce} siteKey={turnstileSiteKey} language={locale} onToken={onCaptchaToken} />}
+
       {formError && (
         <Alert variant="destructive">
           <AlertDescription>{formError}</AlertDescription>
@@ -114,7 +137,7 @@ export function BookingForm({ values, onChange, errors, formError, submitting, r
         <Button type="button" variant="ghost" size="lg" onClick={onBack} disabled={submitting}>
           {t.booker.booker.back}
         </Button>
-        <Button type="submit" size="lg" disabled={submitting} className="sm:min-w-40">
+        <Button type="submit" size="lg" disabled={submitting || captchaPending} className="sm:min-w-40">
           {submitting && <Spinner data-icon="inline-start" />}
           {submitting ? t.booker.form.submitting : rescheduling ? t.booker.form.confirmReschedule : t.booker.form.confirm}
         </Button>

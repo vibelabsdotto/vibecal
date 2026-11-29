@@ -65,6 +65,7 @@ export const dashboard = {
     rescheduled: (count: number) => (count === 1 ? "1× verschoben" : `${count}× verschoben`),
     cancelledByHost: "Von dir abgesagt",
     cancelledByAttendee: "Vom Gast abgesagt",
+    googleSyncPending: "Der Google-Termin wurde nicht entfernt – lösche ihn manuell oder verbinde Google neu.",
     reason: "Grund",
     notes: "Notizen",
     timesIn: (timeZone: string) => `Zeiten in ${timeZone}`,

@@ -21,4 +21,7 @@ export const umami =
     ? { src: process.env.NEXT_PUBLIC_UMAMI_SRC, websiteId: process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID }
     : null;
 
+/** Cloudflare Turnstile on the booking form; enabled only when set (the API then needs TURNSTILE_SECRET_KEY). */
+export const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || null;
+
 export const GITHUB_URL = "https://github.com/vibelabsdotto/vibecal";

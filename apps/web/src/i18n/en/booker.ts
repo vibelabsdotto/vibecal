@@ -77,6 +77,8 @@ export const booker: BookerDictionary = {
     slotTakenHint: "Please pick another time.",
     calendarUnavailable: "The calendar can't be reached right now. Please try again in a moment.",
     rateLimited: "Too many requests. Wait a moment, then try again.",
+    bookingLimit: "There are too many open bookings for this email address or with this host right now. Please try again later.",
+    captchaFailed: "The security check failed. Please complete it again.",
     notFound: "This event type no longer exists.",
     conflict: "This booking can no longer be changed.",
     network: "No connection. Check your internet connection.",

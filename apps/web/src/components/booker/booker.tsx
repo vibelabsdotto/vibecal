@@ -89,6 +89,8 @@ export function Booker({ host, eventType, lang, reschedule, rescheduleInvalid }:
   const [errors, setErrors] = useState<BookingFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaNonce, setCaptchaNonce] = useState(0);
   const topRef = useRef<HTMLDivElement>(null);
 
   const timeZone = timeZoneChoice ?? (env ? (reschedule?.timeZone ?? env.timeZone) : null);
@@ -170,11 +172,14 @@ export function Booker({ host, eventType, lang, reschedule, rescheduleInvalid }:
           locale,
           rescheduleUid: reschedule?.uid,
           website: details.website || undefined,
+          turnstileToken: captchaToken ?? undefined,
         },
       });
       router.push(withLang(`/booking/${encodeURIComponent(booking.uid)}`, lang));
     } catch (error) {
       setSubmitting(false);
+      setCaptchaToken(null);
+      setCaptchaNonce((nonce) => nonce + 1);
       handleSubmitError(error);
     }
   }
@@ -204,6 +209,8 @@ export function Booker({ host, eventType, lang, reschedule, rescheduleInvalid }:
   }
 
   function messageFor(error: ApiError): string {
+    if (error.code === "booking_limit") return t.booker.errors.bookingLimit;
+    if (error.code === "captcha_failed") return t.booker.errors.captchaFailed;
     if (error.status === 429) return t.booker.errors.rateLimited;
     if (error.code === "calendar_unavailable" || error.code === "calendar_not_connected") return t.booker.errors.calendarUnavailable;
     if (error.status === 404) return t.booker.errors.notFound;
@@ -293,6 +300,9 @@ export function Booker({ host, eventType, lang, reschedule, rescheduleInvalid }:
               autoFocus={isDesktop}
               onBack={backFromForm}
               onSubmit={submit}
+              captchaToken={captchaToken}
+              captchaNonce={captchaNonce}
+              onCaptchaToken={setCaptchaToken}
             />
           </section>
         </div>

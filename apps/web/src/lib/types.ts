@@ -64,6 +64,8 @@ export type Booking = {
   cancellationReason: string;
   cancelledBy: "host" | "attendee" | null;
   rescheduleCount: number;
+  /** Cancelled while Google was not connected: the Google event may still exist. */
+  googleSyncPending: boolean;
   manageUrl: string;
   createdAt: string;
   updatedAt: string;
@@ -132,6 +134,8 @@ export type ApiErrorCode =
   | "calendar_not_connected"
   | "calendar_unavailable"
   | "rate_limited"
+  | "booking_limit"
+  | "captcha_failed"
   | "payload_too_large"
   | "internal_error"
   | "network_error";
