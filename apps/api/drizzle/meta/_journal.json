@@ -15,6 +15,13 @@
       "when": 1795982312465,
       "tag": "0001_booking_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795984014492,
+      "tag": "0002_admin_roles",
+      "breakpoints": true
     }
   ]
 }

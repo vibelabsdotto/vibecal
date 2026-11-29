@@ -89,6 +89,7 @@ export function toAuthUser(row: UserRow, via: AuthUser['via']): AuthUser {
     name: row.name,
     email: row.email,
     username: row.username,
+    role: row.role,
     timeZone: row.timeZone,
     locale: row.locale,
     timeFormat: row.timeFormat,

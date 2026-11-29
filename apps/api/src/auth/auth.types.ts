@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import type { UserRole } from '../database/schema';
 
 /** The authenticated host as seen by controllers via `@CurrentUser()`. */
 export interface AuthUser {
@@ -6,6 +7,7 @@ export interface AuthUser {
   name: string;
   email: string;
   username: string;
+  role: UserRole;
   timeZone: string;
   locale: 'de' | 'en';
   timeFormat: number;

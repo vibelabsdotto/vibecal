@@ -104,6 +104,7 @@ describe('foundation (e2e)', () => {
       name: 'Test Host',
       email: 'max.mustermann@example.com',
       username: 'max-mustermann',
+      role: 'admin',
       timeZone: 'America/New_York',
       locale: 'de',
       timeFormat: 24,

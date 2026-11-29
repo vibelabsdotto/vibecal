@@ -4,6 +4,7 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 export type ApiErrorCode =
   | 'bad_request'
   | 'unauthorized'
+  | 'forbidden'
   | 'not_found'
   | 'conflict'
   | 'slot_unavailable'
@@ -48,6 +49,10 @@ export const badRequest = (message: string, details?: unknown): ApiError =>
 
 export const unauthorized = (message = 'Authentication required'): ApiError =>
   new ApiError(HttpStatus.UNAUTHORIZED, 'unauthorized', message);
+
+export const forbidden = (
+  message = 'This action requires an admin account',
+): ApiError => new ApiError(HttpStatus.FORBIDDEN, 'forbidden', message);
 
 export const notFound = (message = 'Not found'): ApiError =>
   new ApiError(HttpStatus.NOT_FOUND, 'not_found', message);

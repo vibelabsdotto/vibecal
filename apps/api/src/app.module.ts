@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AdminModule } from './admin/admin.module';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthGuard } from './auth/auth.guard';
@@ -36,6 +37,7 @@ import { UsersModule } from './users/users.module';
     AvailabilityModule,
     BookingsModule,
     PublicModule,
+    AdminModule,
   ],
   controllers: [HealthController],
   providers: [

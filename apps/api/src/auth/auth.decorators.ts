@@ -6,10 +6,18 @@ import {
 import type { AuthenticatedRequest, AuthUser } from './auth.types';
 
 export const IS_PUBLIC_KEY = 'vibecal:isPublic';
+export const IS_ADMIN_KEY = 'vibecal:isAdmin';
 
 /** Opts a controller or handler out of the global AuthGuard. */
 export const Public = (): MethodDecorator & ClassDecorator =>
   SetMetadata(IS_PUBLIC_KEY, true);
+
+/**
+ * Restricts a controller or handler to admins (session or API token of a
+ * user with `role = 'admin'`); everyone else gets `403 forbidden`.
+ */
+export const AdminOnly = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(IS_ADMIN_KEY, true);
 
 /**
  * The authenticated user (session cookie or Bearer token). Only valid on

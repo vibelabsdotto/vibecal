@@ -16,6 +16,17 @@ export { account, session, user, verification } from './auth-schema';
  * (`newId()`), timestamps ISO-8601 UTC TEXT (`nowIso()`), booleans INTEGER 0/1.
  */
 
+/** Singleton row (`id = 1`) with instance-wide settings set by admins. */
+export const instanceSettings = sqliteTable(
+  'instance_settings',
+  {
+    id: integer('id').primaryKey(),
+    signupOpen: integer('signup_open', { mode: 'boolean' }).notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [check('instance_settings_singleton_check', sql`${table.id} = 1`)],
+);
+
 export const googleConnections = sqliteTable('google_connections', {
   id: text('id').primaryKey(),
   userId: text('user_id')
@@ -215,6 +226,7 @@ export const databaseSchema = {
   session,
   account,
   verification,
+  instanceSettings,
   googleConnections,
   googleCalendars,
   schedules,
@@ -226,6 +238,7 @@ export const databaseSchema = {
 };
 
 export type UserRow = typeof user.$inferSelect;
+export type UserRole = UserRow['role'];
 export type GoogleConnectionRow = typeof googleConnections.$inferSelect;
 export type GoogleCalendarRow = typeof googleCalendars.$inferSelect;
 export type ScheduleRow = typeof schedules.$inferSelect;

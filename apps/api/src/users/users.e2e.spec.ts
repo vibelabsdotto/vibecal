@@ -42,6 +42,7 @@ describe('PATCH /api/v1/me (e2e)', () => {
       name: 'Max Host',
       email: 'host@example.com',
       username: 'max-host',
+      role: 'admin',
       timeZone: 'America/New_York',
       locale: 'en',
       timeFormat: 12,

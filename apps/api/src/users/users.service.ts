@@ -1,20 +1,25 @@
 import { Injectable } from '@nestjs/common';
 import { and, eq, ne } from 'drizzle-orm';
 import { badRequest, conflict, notFound } from '../common/api-error';
+import { AppConfig } from '../config/app-config';
 import { DatabaseService } from '../database/database.service';
 import { googleConnections, user, type UserRow } from '../database/schema';
 import type { UpdateMeDto } from './dto/update-me.dto';
+import { deleteGoogleSignIn, signInAccountsOf } from './sign-in-methods';
 import {
   isReservedUsername,
   USERNAME_MAX,
   USERNAME_MIN,
   USERNAME_PATTERN,
 } from './username';
-import type { UserDto } from './users.types';
+import type { SignInMethodsDto, UserDto } from './users.types';
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly config: AppConfig,
+  ) {}
 
   getMe(userId: string): UserDto {
     const row = this.findById(userId);
@@ -44,6 +49,30 @@ export class UsersService {
         .run();
     }
     return this.getMe(userId);
+  }
+
+  getSignInMethods(userId: string): SignInMethodsDto {
+    const accounts = signInAccountsOf(this.database.db, userId);
+    return {
+      password: accounts.hasPassword,
+      google: {
+        available: this.config.googleConfigured,
+        linked: accounts.googleLinked,
+        email: accounts.googleEmail,
+      },
+    };
+  }
+
+  /** Removes Google sign-in; refused while it is the only way to sign in. */
+  unlinkGoogle(userId: string): SignInMethodsDto {
+    const accounts = signInAccountsOf(this.database.db, userId);
+    if (accounts.googleLinked && !accounts.hasPassword) {
+      throw conflict(
+        'Google is your only sign-in method. Without a password it cannot be unlinked.',
+      );
+    }
+    deleteGoogleSignIn(this.database.db, userId);
+    return this.getSignInMethods(userId);
   }
 
   findById(userId: string): UserRow | null {
@@ -107,6 +136,7 @@ export function toUserDto(row: UserRow, googleConnected: boolean): UserDto {
     name: row.name,
     email: row.email,
     username: row.username,
+    role: row.role,
     timeZone: row.timeZone,
     locale: row.locale,
     timeFormat: row.timeFormat === 12 ? 12 : 24,

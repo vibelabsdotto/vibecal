@@ -18,6 +18,10 @@ import { BookingsService } from '../bookings/bookings.service';
 import type { PublicBooking } from '../bookings/bookings.types';
 import { BookingRateLimit, PublicRateLimit } from '../common/throttle';
 import { ClientIp } from '../http/client-ip';
+import {
+  InstanceService,
+  type PublicInstanceDto,
+} from '../instance/instance.service';
 import { PublicService } from './public.service';
 import type { PublicEventTypePage, PublicProfile } from './public.types';
 
@@ -29,7 +33,13 @@ export class PublicController {
   constructor(
     private readonly service: PublicService,
     private readonly bookings: BookingsService,
+    private readonly instance: InstanceService,
   ) {}
+
+  @Get('instance')
+  instanceInfo(): PublicInstanceDto {
+    return this.instance.getPublicInfo();
+  }
 
   @Get('users/:username')
   profile(@Param('username') username: string): PublicProfile {

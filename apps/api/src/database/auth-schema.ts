@@ -25,6 +25,9 @@ export const user = sqliteTable('user', {
     .notNull()
     .default(false),
   image: text('image'),
+  role: text('role', { enum: ['admin', 'user'] })
+    .notNull()
+    .default('user'),
   username: text('username').notNull().unique(),
   timeZone: text('time_zone').notNull().default('Europe/Berlin'),
   locale: text('locale', { enum: ['de', 'en'] })

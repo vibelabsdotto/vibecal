@@ -20,7 +20,7 @@ const SERVICE_UNAVAILABLE: number = HttpStatus.SERVICE_UNAVAILABLE;
 const CODE_BY_STATUS: Partial<Record<number, ApiErrorCode>> = {
   [HttpStatus.BAD_REQUEST]: 'bad_request',
   [HttpStatus.UNAUTHORIZED]: 'unauthorized',
-  [HttpStatus.FORBIDDEN]: 'unauthorized',
+  [HttpStatus.FORBIDDEN]: 'forbidden',
   [HttpStatus.NOT_FOUND]: 'not_found',
   [HttpStatus.METHOD_NOT_ALLOWED]: 'not_found',
   [HttpStatus.CONFLICT]: 'conflict',
@@ -32,6 +32,7 @@ const CODE_BY_STATUS: Partial<Record<number, ApiErrorCode>> = {
 const DEFAULT_MESSAGE: Record<ApiErrorCode, string> = {
   bad_request: 'Invalid request',
   unauthorized: 'Authentication required',
+  forbidden: 'This action requires an admin account',
   not_found: 'Not found',
   conflict: 'Conflict',
   slot_unavailable: 'This time slot is no longer available',
