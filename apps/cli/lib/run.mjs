@@ -5,7 +5,8 @@ import { parseArgs } from "./args.mjs";
 import { createClient } from "./client.mjs";
 import { resolveSelection } from "./config.mjs";
 import { ApiError, CliError, UsageError, redact } from "./errors.mjs";
-import { keyValues, print, table } from "./output.mjs";
+import { confirm, interactive } from "./confirm.mjs";
+import { keyValues, print, printSecret, table } from "./output.mjs";
 import { GLOBAL_FLAGS, bindArguments, matchCommand } from "./registry.mjs";
 
 const COMMANDS_DIR = fileURLToPath(new URL("./commands/", import.meta.url));
@@ -16,6 +17,9 @@ const COMMANDS_DIR = fileURLToPath(new URL("./commands/", import.meta.url));
  * @property {Record<string, string|boolean>} flags   parsed flags
  * @property {boolean} json
  * @property {(data: unknown, human?: string|string[]) => void} print
+ * @property {(data: unknown, human?: string|string[]) => void} printSecret  like print, without token redaction (token creation only)
+ * @property {() => Promise<object>} me                                   cached GET /me
+ * @property {(question: string) => Promise<void>} confirm              y/N prompt unless --yes
  * @property {typeof table} table
  * @property {typeof keyValues} keyValues
  * @property {() => ReturnType<typeof resolveSelection>} selection   resolved instance + token source
@@ -41,7 +45,7 @@ export async function loadCommands() {
   return commands;
 }
 
-function booleanFlags(commands) {
+export function booleanFlags(commands) {
   const set = new Set();
   for (const [name, spec] of Object.entries(GLOBAL_FLAGS)) if (spec.type === "boolean") set.add(name);
   for (const command of commands) for (const [name, spec] of Object.entries(command.flags)) if (spec.type === "boolean") set.add(name);
@@ -61,6 +65,9 @@ export async function run(argv) {
   if (!command) throw new UsageError(`Unknown command: ${positionals.join(" ")}. See: vibecal help`);
   const rest = positionals.slice(command.name.split(" ").length);
   const args = bindArguments(command, flags, rest);
+  if (command.destructive && flags.yes !== true && !interactive()) {
+    throw new UsageError(`"${command.name}" changes data irreversibly and needs --yes when not run in an interactive terminal. Confirm with the owner first, then re-run with --yes.`);
+  }
 
   let cachedSelection;
   const selection = () => (cachedSelection ??= resolveSelection(flags));
@@ -69,12 +76,16 @@ export async function run(argv) {
     if (!url) throw new UsageError("No instance selected. Run: vibecal context add <name> --url <url>, or pass --context / --instance.");
     return url;
   };
+  let cachedMe;
   /** @type {CommandContext} */
   const ctx = {
     args,
     flags,
     json,
     print: (data, human) => print({ json }, data, human),
+    printSecret: (data, human) => printSecret({ json }, data, human),
+    me: () => (cachedMe ??= ctx.client().get("/me")),
+    confirm: (question) => confirm(question, flags.yes === true),
     table,
     keyValues,
     selection,
@@ -92,13 +103,26 @@ export async function run(argv) {
   await command.run(ctx);
 }
 
+/** Field errors `{field: [msg]}` as `  field: msg`; anything else as JSON. */
+function detailLines(details) {
+  if (details && typeof details === "object" && !Array.isArray(details)) {
+    return Object.entries(details).map(([field, value]) => `  ${field}: ${Array.isArray(value) ? value.join("; ") : typeof value === "string" ? value : JSON.stringify(value)}`).join("\n");
+  }
+  return typeof details === "string" ? `  ${details}` : JSON.stringify(details, null, 2);
+}
+
 /** Prints an error and sets the exit code: 2 usage, 1 everything else. */
 export function reportError(error, argv) {
   const json = argv.includes("--json") || argv.includes("--json=true");
   const usage = error instanceof UsageError;
   const code = usage ? "usage_error" : error instanceof ApiError || error instanceof CliError ? error.code : "error";
   const message = error instanceof Error ? error.message : String(error);
-  if (json) process.stdout.write(redact(JSON.stringify({ error: code, message }, null, 2)) + "\n");
-  else process.stderr.write(redact(`vibecal: ${message}`) + "\n");
+  const details = error instanceof ApiError ? error.body?.details : undefined;
+  if (json) {
+    process.stdout.write(redact(JSON.stringify({ error: code, message, ...(details !== undefined ? { details } : {}) }, null, 2)) + "\n");
+  } else {
+    const extra = details === undefined ? "" : `\n${detailLines(details)}`;
+    process.stderr.write(redact(`vibecal: ${message}${extra}`) + "\n");
+  }
   process.exitCode = usage ? 2 : 1;
 }

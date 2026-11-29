@@ -1,0 +1,39 @@
+# vibecal CLI
+
+> Command line for VibeCal, a self-hosted scheduling app (Calendly-style) with Google Calendar and Google Meet. Use it to manage event types (booking links), availability, bookings, the Google Calendar connection and API tokens of one host account.
+
+Run `vibecal commands --json` for the full machine-readable spec (description, usage, example, args, flags with type/default/choices) and `vibecal help <command>` for one command. Every command supports `--json` (exact API JSON on stdout).
+
+## Rules
+
+- Instance = web origin. Select with `--context <name>` or `--instance <url>`; otherwise VIBECAL_INSTANCE, then the current local (./.vibecal) or global (~/.config/vibecal) context.
+- Token: VIBECAL_TOKEN or the token stored by `printf %s "$TOKEN" | vibecal auth login --token-stdin`. Never put a token in argv.
+- Exit codes: 0 ok, 1 API/connection/check failure (`{error, message, details?}` with --json), 2 usage error.
+- Destructive commands (event-types delete, schedules delete, bookings cancel, google disconnect, tokens revoke) need `--yes` without a TTY. Ask the human first.
+- Refs: event type `<id|slug>`, schedule `<id|default>`, booking `<id|uid>`. Days: YYYY-MM-DD, today, tomorrow, +N. Starts: ISO with offset or local YYYY-MM-DDTHH:MM in --timezone.
+- Times in human output are in the user's profile time zone; JSON times are UTC ISO.
+
+## Commands
+
+- `vibecal help [command]`, `vibecal commands --json`
+- `vibecal context add <name> --url <url> [--scope local|global]`, `vibecal context use <name>`, `vibecal context list`, `vibecal context remove <name>`
+- `vibecal auth login --token-stdin`, `vibecal auth logout`, `vibecal auth status`
+- `vibecal health`, `vibecal doctor` (instance, token, health, auth, Google in one report)
+- `vibecal me`, `vibecal me update [--name] [--username] [--timezone] [--locale de|en] [--time-format 12|24] [--week-start 0|1]`
+- `vibecal event-types list`, `vibecal event-types get <ref>`, `vibecal event-types create --title --duration [...]`, `vibecal event-types update <ref> [...]`, `vibecal event-types delete <ref> --yes`
+- `vibecal schedules list`, `vibecal schedules get <id|default>`, `vibecal schedules create --name [--timezone] [--default] [--mon ...]`, `vibecal schedules delete <id> --yes`
+- `vibecal schedules set-hours <id|default> --mon 09:00-12:00,13:00-17:00 --sat off` (only given weekdays change)
+- `vibecal schedules set-timezone <id> <tz>`, `vibecal schedules set-default <id>`
+- `vibecal schedules override <id|default> --date D[,D] (--unavailable | --hours 10:00-12:00)`, `vibecal schedules clear-override <id|default> --date D`
+- `vibecal slots <ref> [--from today] [--to +7] [--timezone]`
+- `vibecal bookings list [--status upcoming|past|cancelled] [--from] [--to] [--all]`, `vibecal bookings get <id|uid>`
+- `vibecal bookings create --event <slug> --start <slot> --name --email [--notes] [--timezone]` (books for someone; Google emails the invite)
+- `vibecal bookings reschedule <uid> --start <slot>`, `vibecal bookings cancel <id|uid> [--reason] --yes`
+- `vibecal google status`, `vibecal google connect` (prints OAuth URL for a browser), `vibecal google calendars`, `vibecal google set [--target] [--conflicts a,b|none]`, `vibecal google sync`, `vibecal google disconnect --yes`
+- `vibecal tokens list`, `vibecal tokens create --name <n>` (prints the token once), `vibecal tokens revoke <id> --yes`
+
+## Docs
+
+- README: apps/cli/README.md
+- Agent skill: skills/vibecal/SKILL.md
+- API contract: docs/CONTRACT.md (§7 REST API, §9 CLI)

@@ -16,6 +16,7 @@ export default [
   defineCommand({
     name: "health",
     summary: "Check that the instance and its database are up (no token needed)",
+    example: "vibecal health --instance https://cal.example.com",
     async run(ctx) {
       const url = ctx.instanceUrl();
       const data = await health(url);
@@ -26,6 +27,7 @@ export default [
   defineCommand({
     name: "doctor",
     summary: "Diagnose selection, token source, health, authentication and Google connection",
+    example: "vibecal doctor --json",
     async run(ctx) {
       const selection = ctx.selection();
       const info = describeSelection(selection);

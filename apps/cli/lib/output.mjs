@@ -1,13 +1,22 @@
 import { redact } from "./errors.mjs";
 
-/** Prints `data` as JSON with --json, else `human` (string or lines). */
-export function print(ctx, data, human) {
+function write(ctx, data, human, filter) {
   if (ctx.json || human === undefined) {
-    process.stdout.write(redact(JSON.stringify(data, null, 2)) + "\n");
+    process.stdout.write(filter(JSON.stringify(data, null, 2)) + "\n");
     return;
   }
   const text = Array.isArray(human) ? human.join("\n") : String(human);
-  process.stdout.write(redact(text) + (text.endsWith("\n") ? "" : "\n"));
+  process.stdout.write(filter(text) + (text.endsWith("\n") ? "" : "\n"));
+}
+
+/** Prints `data` as JSON with --json, else `human` (string or lines). Tokens are redacted. */
+export function print(ctx, data, human) {
+  write(ctx, data, human, redact);
+}
+
+/** Like `print` but keeps tokens: only for the one-time output of a newly created token. */
+export function printSecret(ctx, data, human) {
+  write(ctx, data, human, String);
 }
 
 /**

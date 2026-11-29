@@ -4,6 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createFakeApi } from "./fake-api.mjs";
 
 const BIN = fileURLToPath(new URL("../bin/vibecal.js", import.meta.url));
 
@@ -56,23 +57,29 @@ export const ME = {
   googleConnected: false,
 };
 
-/** Minimal fake VibeCal web origin: /api/health, /api/v1/me, /api/v1/google. */
+/**
+ * Fake VibeCal web origin on a random port: /api/health plus the contract API
+ * from fake-api.mjs. `requests` records method, url, authorization and body;
+ * `state` is the mutable in-memory data.
+ */
 export async function fakeInstance() {
   const requests = [];
-  const server = http.createServer((req, res) => {
-    requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization });
-    const send = (status, body) => {
-      res.writeHead(status, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(body));
-    };
-    if (req.url === "/api/health") return send(200, { ok: true, db: true });
-    const authed = req.headers.authorization === `Bearer ${TOKEN}`;
-    if (!authed) return send(401, { error: "unauthorized", message: "Authentication required" });
-    if (req.url === "/api/v1/me") return send(200, ME);
-    if (req.url === "/api/v1/google") return send(200, { connected: false, status: null, email: null, targetCalendarId: null, calendars: [] });
-    return send(404, { error: "not_found", message: "Not found" });
+  let url;
+  const api = createFakeApi({ token: TOKEN, me: ME, origin: () => url });
+  const server = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : undefined;
+    requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body });
+    const result = api.handle(req.method, req.url, body, req.headers.authorization);
+    if (result.status === 204) {
+      res.writeHead(204);
+      return res.end();
+    }
+    res.writeHead(result.status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(result.body));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const url = `http://127.0.0.1:${server.address().port}`;
-  return { url, requests, close: () => new Promise((resolve) => server.close(resolve)) };
+  url = `http://127.0.0.1:${server.address().port}`;
+  return { url, requests, state: api.state, close: () => new Promise((resolve) => server.close(resolve)) };
 }

@@ -9,6 +9,7 @@ export default [
     name: "context add",
     summary: "Add a named instance (the web origin); the first context of a scope becomes current",
     usage: "context add <name> --url <url> [--scope local|global]",
+    example: "vibecal context add work --url https://cal.example.com --scope global",
     args: [{ name: "name", required: true }],
     flags: { url: { type: "string", required: true, description: "Web origin, e.g. https://cal.example.com" }, scope: { ...scopeFlag, description: "Where to store it (default global)" } },
     run(ctx) {
@@ -27,6 +28,7 @@ export default [
     name: "context use",
     summary: "Make a context current",
     usage: "context use <name> [--scope local|global]",
+    example: "vibecal context use work",
     args: [{ name: "name", required: true }],
     flags: { scope: { ...scopeFlag, description: "Which config records the choice (default: where the context lives)" } },
     run(ctx) {
@@ -43,6 +45,7 @@ export default [
   defineCommand({
     name: "context list",
     summary: "List contexts of both scopes",
+    example: "vibecal context list --json",
     run(ctx) {
       const contexts = SCOPES.flatMap((scope) => {
         const config = loadScope(scope);
@@ -61,6 +64,7 @@ export default [
     name: "context remove",
     summary: "Remove a context and its stored token",
     usage: "context remove <name> [--scope local|global]",
+    example: "vibecal context remove work --scope global",
     args: [{ name: "name", required: true }],
     flags: { scope: scopeFlag },
     run(ctx) {

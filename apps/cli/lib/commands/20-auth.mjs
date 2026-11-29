@@ -17,6 +17,7 @@ export default [
     name: "auth login",
     summary: "Verify an API token (from Settings → API tokens) and store it on the context",
     usage: "auth login [--context <name>] --token-stdin",
+    example: 'printf %s "$VIBECAL_TOKEN_VALUE" | vibecal auth login --context work --token-stdin',
     flags: { "token-stdin": { type: "boolean", required: true, description: "Read the token from stdin" } },
     async run(ctx) {
       const selection = requireContext(ctx);
@@ -33,6 +34,7 @@ export default [
     name: "auth logout",
     summary: "Remove the stored token from the context (does not revoke it on the server)",
     usage: "auth logout [--context <name>]",
+    example: "vibecal auth logout --context work",
     run(ctx) {
       const selection = requireContext(ctx);
       const had = Boolean(selection.context.token);
@@ -43,6 +45,7 @@ export default [
   defineCommand({
     name: "auth status",
     summary: "Show which instance and token are used and whether the token works",
+    example: "vibecal auth status --json",
     run: async (ctx) => {
       const selection = ctx.selection();
       const info = describeSelection(selection);
