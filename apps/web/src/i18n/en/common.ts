@@ -1,0 +1,53 @@
+import type { CommonDictionary } from "../de/common";
+
+export const common: CommonDictionary = {
+  appName: "VibeCal",
+  skipToContent: "Skip to content",
+  comingSoon: "Coming soon.",
+  loading: "Loading…",
+  ui: {
+    close: "Close",
+    notifications: "Notifications",
+    dismissNotification: "Dismiss notification",
+    toggleSidebar: "Toggle sidebar",
+    navigation: "Navigation",
+    mobileNavigation: "Mobile navigation.",
+    copy: "Copy",
+    copied: "Copied!",
+    copyFailed: "Copy failed",
+    copyFailedHint: "Please select the text and copy it manually.",
+  },
+  theme: {
+    toLight: "Switch to light mode",
+    toDark: "Switch to dark mode",
+  },
+  auth: {
+    signIn: "Sign in",
+    signingIn: "Signing in…",
+    signInDescription: "Sign in with your VibeCal account.",
+    signUp: "Sign up",
+    signingUp: "Signing up…",
+    signUpDescription: "Create your VibeCal account with email and password.",
+    name: "Name",
+    email: "Email",
+    password: "Password",
+    passwordHint: "At least 8 characters.",
+    noAccount: "No account yet?",
+    haveAccount: "Already have an account?",
+    invalidCredentials: "Email or password is incorrect.",
+    signInFailed: "Sign-in failed. Is the API reachable?",
+    signUpFailed: "Sign-up failed. Is the API reachable?",
+    signUpDisabled: "Sign-up is disabled on this instance.",
+    loadingForm: "Loading form",
+  },
+  footer: {
+    poweredBy: "Powered by VibeCal",
+    imprint: "Imprint",
+    privacy: "Privacy",
+  },
+  notFound: {
+    title: "Page not found",
+    description: "This page does not exist or no longer exists.",
+    home: "Go to start page",
+  },
+};
