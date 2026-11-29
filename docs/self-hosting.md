@@ -80,12 +80,12 @@ git clone https://github.com/vibelabsdotto/vibecal.git
 cd vibecal
 # create .env with at least WEB_URL, BETTER_AUTH_SECRET, ENCRYPTION_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
 chmod 600 .env
-docker compose up -d --build
+docker compose -f docker-compose.yaml -f docker-compose.standalone.yaml up -d --build
 docker compose ps                     # both services become healthy
 curl -s https://cal.example.com/api/health    # {"ok":true,"db":true}
 ```
 
-Point your reverse proxy at port 3000 of the `web` service. Compose publishes `3000:3000` on all interfaces; if your proxy runs on the same host, you can restrict that to `127.0.0.1:3000:3000`.
+`docker-compose.yaml` only exposes port 3000 inside the Compose network, which is what platforms with their own proxy network (Coolify, Traefik) need. `docker-compose.standalone.yaml` additionally publishes it on the host (`VIBECAL_PORT`, default 3000) for a reverse proxy such as Caddy or nginx on the same machine; bind it to `127.0.0.1` there if the proxy is local.
 
 1. Open `${WEB_URL}/sign-up` and create your account (name, email, password; the time zone comes from the browser). While the instance has **zero users**, sign-up always works.
 2. Keep `AUTH_DISABLE_SIGNUP=true` (the compose default) so nobody else can register afterwards. Set it to `false` only if you want to host several users.

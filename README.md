@@ -45,7 +45,7 @@ GOOGLE_CLIENT_ID=...apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=...
 EOF
 chmod 600 .env
-docker compose up -d --build
+docker compose -f docker-compose.yaml -f docker-compose.standalone.yaml up -d --build   # publishes port 3000
 ```
 
 Open `https://cal.example.com/sign-up` and create your account. While the instance has no users, sign-up is always open; after that the compose default `AUTH_DISABLE_SIGNUP=true` closes it. Then connect Google Calendar under **Settings**.
