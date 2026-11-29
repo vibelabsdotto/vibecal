@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import Script from "next/script";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { Umami } from "@/components/umami";
 import { getRequestLocale } from "@/i18n/server";
 import { umami } from "@/lib/env";
 import "./globals.css";
@@ -23,7 +23,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <ThemeProvider>
           <TooltipProvider>{children}</TooltipProvider>
         </ThemeProvider>
-        {umami && <Script src={umami.src} data-website-id={umami.websiteId} strategy="afterInteractive" />}
+        {umami && <Umami src={umami.src} websiteId={umami.websiteId} />}
       </body>
     </html>
   );

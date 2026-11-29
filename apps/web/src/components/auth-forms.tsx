@@ -11,13 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useI18n } from "@/i18n/client";
 import { authClient } from "@/lib/auth-client";
-
-const DEFAULT_REDIRECT = "/bookings";
-
-/** Only same-origin relative paths are accepted as post-auth redirect. */
-function safeRedirect(value: string | null): string {
-  return value && value.startsWith("/") && !value.startsWith("//") ? value : DEFAULT_REDIRECT;
-}
+import { DEFAULT_REDIRECT, safeRedirect } from "@/lib/safe-redirect";
 
 function withRedirect(path: string, redirectTo: string): string {
   return redirectTo === DEFAULT_REDIRECT ? path : `${path}?redirect=${encodeURIComponent(redirectTo)}`;
