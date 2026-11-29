@@ -19,6 +19,14 @@ export interface AppConfigValues {
   /** `fake` = in-memory Google client, development and test only. */
   googleMode: GoogleMode;
   authDisableSignup: boolean;
+  /** Lower-case request header carrying the client IP, or null = X-Forwarded-For. */
+  clientIpHeader: string | null;
+  /** Accepted future bookings per attendee email and host. */
+  bookingLimitPerAttendee: number;
+  /** Bookings created per host per rolling hour, cancelled ones included. */
+  bookingLimitPerHour: number;
+  /** Cloudflare Turnstile secret; null = no captcha. */
+  turnstileSecretKey: string | null;
 }
 
 /**
@@ -40,6 +48,10 @@ export class AppConfig implements AppConfigValues {
   readonly googleClientSecret!: string | null;
   readonly googleMode!: GoogleMode;
   readonly authDisableSignup!: boolean;
+  readonly clientIpHeader!: string | null;
+  readonly bookingLimitPerAttendee!: number;
+  readonly bookingLimitPerHour!: number;
+  readonly turnstileSecretKey!: string | null;
 
   constructor(values: AppConfigValues) {
     Object.assign(this, values);
@@ -92,12 +104,22 @@ export function loadConfig(env: Env = process.env): AppConfig {
     required: production,
     fallback: 'http://localhost:3040',
   });
+  if (value('WEB_URL') && !isAllowedWebUrl(webUrl, production)) {
+    problems.push(
+      production
+        ? 'WEB_URL must use https:// in production'
+        : 'WEB_URL must use https://, or http:// on localhost',
+    );
+  }
   const betterAuthUrl = parseOrigin(
     'BETTER_AUTH_URL',
     value('BETTER_AUTH_URL'),
     problems,
     { required: false, fallback: webUrl },
   );
+  if (betterAuthUrl !== webUrl) {
+    problems.push('BETTER_AUTH_URL must equal WEB_URL');
+  }
 
   let betterAuthSecret = value('BETTER_AUTH_SECRET');
   if (betterAuthSecret && PLACEHOLDER.test(betterAuthSecret)) {
@@ -163,6 +185,26 @@ export function loadConfig(env: Env = process.env): AppConfig {
     problems.push('AUTH_DISABLE_SIGNUP must be true or false');
   }
 
+  const clientIpHeader = value('CLIENT_IP_HEADER')?.toLowerCase() ?? null;
+  if (clientIpHeader !== null && !/^[a-z0-9-]+$/.test(clientIpHeader)) {
+    problems.push(
+      'CLIENT_IP_HEADER must be a header name such as cf-connecting-ip',
+    );
+  }
+
+  const bookingLimitPerAttendee = positiveInt(
+    'BOOKING_LIMIT_PER_ATTENDEE',
+    value('BOOKING_LIMIT_PER_ATTENDEE'),
+    3,
+    problems,
+  );
+  const bookingLimitPerHour = positiveInt(
+    'BOOKING_LIMIT_PER_HOUR',
+    value('BOOKING_LIMIT_PER_HOUR'),
+    20,
+    problems,
+  );
+
   if (problems.length > 0 || !betterAuthSecret || !encryptionKey) {
     throw new ConfigError(problems);
   }
@@ -180,7 +222,34 @@ export function loadConfig(env: Env = process.env): AppConfig {
     googleClientSecret,
     googleMode: googleMode === 'fake' ? 'fake' : 'http',
     authDisableSignup: disableSignup === 'true',
+    clientIpHeader,
+    bookingLimitPerAttendee,
+    bookingLimitPerHour,
+    turnstileSecretKey: value('TURNSTILE_SECRET_KEY') ?? null,
   });
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function isAllowedWebUrl(origin: string, production: boolean): boolean {
+  const url = new URL(origin);
+  if (url.protocol === 'https:') return true;
+  return !production && LOCAL_HOSTS.has(url.hostname);
+}
+
+function positiveInt(
+  name: string,
+  raw: string | undefined,
+  fallback: number,
+  problems: string[],
+): number {
+  if (raw === undefined) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    problems.push(`${name} must be a positive integer`);
+    return fallback;
+  }
+  return parsed;
 }
 
 function parseNodeEnv(raw: string | undefined, problems: string[]): NodeEnv {

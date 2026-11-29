@@ -5,6 +5,7 @@ import { count, eq } from 'drizzle-orm';
 import { isValidTimeZone } from '../common/time';
 import type { AppConfig } from '../config/app-config';
 import type { Db } from '../database/database.service';
+import { RESOLVED_CLIENT_IP_HEADER } from '../http/client-ip';
 import { account, session, user, verification } from '../database/schema';
 import { createUserDefaults, DEFAULT_TIME_ZONE } from '../users/user-defaults';
 import { pickUsername } from '../users/username';
@@ -30,7 +31,11 @@ export function createAuth(db: Db, config: AppConfig) {
     }),
     emailAndPassword: { enabled: true, minPasswordLength: 8 },
     disabledPaths: ['/update-user', '/change-email', '/delete-user'],
-    advanced: { cookiePrefix: 'vibecal', database: { generateId: 'uuid' } },
+    advanced: {
+      cookiePrefix: 'vibecal',
+      database: { generateId: 'uuid' },
+      ipAddress: { ipAddressHeaders: [RESOLVED_CLIENT_IP_HEADER] },
+    },
     user: {
       additionalFields: {
         username: { type: 'string', required: false, input: false },

@@ -59,4 +59,63 @@ describe('loadConfig', () => {
       'GOOGLE_MODE',
     );
   });
+
+  it('requires https for WEB_URL in production and http only on localhost otherwise', () => {
+    expect(() =>
+      loadConfig({ ...production, WEB_URL: 'http://cal.example.com' }),
+    ).toThrow('WEB_URL must use https:// in production');
+    expect(() =>
+      loadConfig({ ...production, WEB_URL: 'http://localhost:3040' }),
+    ).toThrow('WEB_URL must use https:// in production');
+    expect(
+      loadConfig({ NODE_ENV: 'development', WEB_URL: 'http://localhost:3040' })
+        .webUrl,
+    ).toBe('http://localhost:3040');
+    expect(
+      loadConfig({ NODE_ENV: 'test', WEB_URL: 'http://127.0.0.1:3040' }).webUrl,
+    ).toBe('http://127.0.0.1:3040');
+    expect(() =>
+      loadConfig({ NODE_ENV: 'development', WEB_URL: 'http://cal.example.com' }),
+    ).toThrow('WEB_URL must use https://, or http:// on localhost');
+  });
+
+  it('requires BETTER_AUTH_URL to equal WEB_URL', () => {
+    expect(
+      loadConfig({ ...production, BETTER_AUTH_URL: 'https://cal.example.com/' })
+        .betterAuthUrl,
+    ).toBe('https://cal.example.com');
+    expect(() =>
+      loadConfig({ ...production, BETTER_AUTH_URL: 'https://auth.example.com' }),
+    ).toThrow('BETTER_AUTH_URL must equal WEB_URL');
+  });
+
+  it('parses the client IP header, booking limits and Turnstile secret', () => {
+    const defaults = loadConfig({ NODE_ENV: 'test' });
+    expect(defaults.clientIpHeader).toBeNull();
+    expect(defaults.bookingLimitPerAttendee).toBe(3);
+    expect(defaults.bookingLimitPerHour).toBe(20);
+    expect(defaults.turnstileSecretKey).toBeNull();
+
+    const custom = loadConfig({
+      NODE_ENV: 'test',
+      CLIENT_IP_HEADER: 'CF-Connecting-IP',
+      BOOKING_LIMIT_PER_ATTENDEE: '5',
+      BOOKING_LIMIT_PER_HOUR: '50',
+      TURNSTILE_SECRET_KEY: 'secret',
+    });
+    expect(custom.clientIpHeader).toBe('cf-connecting-ip');
+    expect(custom.bookingLimitPerAttendee).toBe(5);
+    expect(custom.bookingLimitPerHour).toBe(50);
+    expect(custom.turnstileSecretKey).toBe('secret');
+
+    expect(() =>
+      loadConfig({ NODE_ENV: 'test', CLIENT_IP_HEADER: 'x forwarded' }),
+    ).toThrow('CLIENT_IP_HEADER');
+    expect(() =>
+      loadConfig({ NODE_ENV: 'test', BOOKING_LIMIT_PER_HOUR: '0' }),
+    ).toThrow('BOOKING_LIMIT_PER_HOUR');
+    expect(() =>
+      loadConfig({ NODE_ENV: 'test', BOOKING_LIMIT_PER_ATTENDEE: '2.5' }),
+    ).toThrow('BOOKING_LIMIT_PER_ATTENDEE');
+  });
 });

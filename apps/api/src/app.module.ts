@@ -11,6 +11,7 @@ import { AppConfigModule } from './config/app-config.module';
 import { DatabaseModule } from './database/database.module';
 import { EventTypesModule } from './event-types/event-types.module';
 import { GoogleModule } from './google/google.module';
+import { throttlerTracker } from './http/client-ip';
 import { HealthController } from './health.controller';
 import { PublicModule } from './public/public.module';
 import { SchedulesModule } from './schedules/schedules.module';
@@ -25,6 +26,7 @@ import { UsersModule } from './users/users.module';
     AuthModule,
     ThrottlerModule.forRoot({
       throttlers: [{ name: 'default', ...RATE_LIMITS.default }],
+      getTracker: throttlerTracker,
     }),
     UsersModule,
     EventTypesModule,

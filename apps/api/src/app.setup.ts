@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { BETTER_AUTH } from './auth/auth.constants';
 import type { Auth } from './auth/auth';
 import { AppConfig } from './config/app-config';
+import { clientIpMiddleware } from './http/client-ip';
 import {
   JsonExceptionFilter,
   validationException,
@@ -19,8 +20,10 @@ export function configureApp(app: NestExpressApplication): void {
   const config = app.get(AppConfig);
 
   // Requests arrive through the Next.js rewrite (loopback or a private
-  // network); trust its X-Forwarded-For so rate limits see the client IP.
+  // network). Without CLIENT_IP_HEADER the client IP is the rightmost
+  // untrusted X-Forwarded-For hop; with it, that header (contract §10).
   app.set('trust proxy', 'loopback, linklocal, uniquelocal');
+  app.use(clientIpMiddleware(config.clientIpHeader));
   app.set('x-powered-by', false);
   app.enableCors({
     origin: [config.webUrl],
