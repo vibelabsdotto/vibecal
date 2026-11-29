@@ -1,0 +1,135 @@
+# Self-hosting VibeCal
+
+This guide takes a VibeCal instance from zero to production: host requirements, the Google Cloud project, every environment variable, the first start, Coolify, backups and upgrades. The VibeLabs instance runs this way at `https://cal.vibelabs.to`.
+
+## Requirements
+
+| Component | Requirement |
+| --- | --- |
+| Host | One Linux host with Docker and the Compose plugin |
+| HTTPS | A reverse proxy (Caddy, Traefik, nginx, Coolify) that terminates TLS for your domain and forwards to the `web` service on port 3000 |
+| Storage | A persistent local volume for SQLite (`vibecal-data`, mounted at `/data` in `api`) |
+| Google | A Google Cloud project with the Calendar API and a Web OAuth client (see below) |
+
+Run **exactly one API replica**. Data lives in a single SQLite file, and double bookings are prevented by an in-process lock per host, so a second replica, a second host or a network file system (NFS, SMB) breaks both. Do not scale `api` horizontally.
+
+The stack has two services. Only `web` is exposed. It serves the dashboard and the public pages and rewrites `/api/*` to the internal `api` service (`http://api:3140`), so the browser, Google OAuth and the CLI only ever talk to one origin (`WEB_URL`).
+
+```
+browser / CLI / Google ──HTTPS──▶ reverse proxy ──▶ web :3000 ──/api/*──▶ api :3140 ──▶ /data/vibecal.sqlite
+```
+
+## Google Cloud setup
+
+VibeCal needs a Google OAuth client so each host can connect their Google Calendar. One OAuth client serves all users of an instance. Below, `${WEB_URL}` is your public origin, for example `https://cal.example.com`, with no trailing slash.
+
+1. **Create a project.** In the [Google Cloud console](https://console.cloud.google.com/), create a new project, for example `vibecal`.
+2. **Enable the Google Calendar API.** *APIs & Services → Library → Google Calendar API → Enable.*
+3. **Branding.** *Google Auth Platform → Branding:* app name, user support email, logo (optional), and under *App domain* the application home page (`${WEB_URL}` or your website), privacy policy URL and terms of service URL. Under *Authorized domains* add the registrable domain of `WEB_URL` (for `https://cal.example.com` that is `example.com`). Add a developer contact email.
+4. **Audience.** *Google Auth Platform → Audience:* user type **External** (unless every host is in your Google Workspace, then Internal is fine).
+5. **Data access.** *Google Auth Platform → Data Access → Add or remove scopes*, add:
+   - `openid`
+   - `.../auth/userinfo.email` (VibeCal requests it as `email`; it reads the address of the connected account)
+   - `.../auth/calendar.events` (create, move and delete the booking events with Meet)
+   - `.../auth/calendar.readonly` (calendar list and free/busy for conflict checking)
+
+   The callback rejects a connection that did not grant both calendar scopes (`reason=missing_scope`).
+6. **Publish to production.** *Audience → Publishing status → Publish app* so the status is **In production**.
+   - While the app is in **Testing**, Google lets only listed test users connect and **expires refresh tokens after 7 days**. The connection then turns `invalid`, booking pages say the host is not bookable, and the host has to reconnect every week. Do not run a real instance in Testing.
+   - An app in production that Google has **not verified** works, but users see an "unverified app" warning on the consent screen and the app is capped at **100 users**. That is fine for a personal or small team instance. `calendar.events` and `calendar.readonly` are sensitive scopes; to remove the warning, submit the app for verification.
+7. **Create the OAuth client.** *Google Auth Platform → Clients → Create client*, application type **Web application**:
+   - Authorized JavaScript origins: `${WEB_URL}`
+   - Authorized redirect URIs: `${WEB_URL}/api/v1/google/callback`
+
+   Copy the client ID and client secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. For local development with real Google, create a second client with `http://localhost:3040` and `http://localhost:3040/api/v1/google/callback`.
+
+VibeCal asks for offline access with `prompt=consent`, so Google issues a refresh token on every connect. Tokens are stored encrypted with `ENCRYPTION_KEY`.
+
+## Configuration
+
+`docker-compose.yaml` reads a `.env` file next to it (or the environment of your platform). Values marked **build** are baked into the web image at `docker compose build` time; changing them requires a rebuild, not just a restart. The full template with comments is [`.env.example`](../.env.example).
+
+### API (`api` service, runtime)
+
+| Variable | Required in production | Meaning |
+| --- | --- | --- |
+| `WEB_URL` | yes | Public web origin, e.g. `https://cal.example.com`. Used for CORS, Better Auth, booking and manage links, Google event descriptions and the OAuth redirect URI. Compose also passes it to the web build as `NEXT_PUBLIC_WEB_URL`. |
+| `BETTER_AUTH_SECRET` | yes | Session signing secret, at least 32 characters (`openssl rand -base64 32`). Also the key from which the OAuth `state` signature key is derived. Changing it signs everyone out. |
+| `ENCRYPTION_KEY` | yes | 32 bytes, base64 (`openssl rand -base64 32`). Encrypts stored Google tokens (AES-256-GCM). Changing it makes stored tokens unreadable; affected connections turn `invalid` and hosts must reconnect. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | set both or neither | The Web OAuth client. Without them the API starts, but connecting Google answers `503 calendar_unavailable` ("Google OAuth is not configured"), so nobody can be booked. |
+| `AUTH_DISABLE_SIGNUP` | no (compose default `true`) | `true` closes sign-up once the first user exists. The first sign-up always works on an empty instance. `false` keeps sign-up open for everyone. |
+| `BETTER_AUTH_URL` | no (defaults to `WEB_URL`) | Better Auth base URL. Keep it equal to `WEB_URL`; auth is served through the web origin. |
+| `NODE_ENV` | set by compose | `production` in compose. Production refuses to start when `WEB_URL`, `BETTER_AUTH_SECRET` or `ENCRYPTION_KEY` is missing or invalid, and lists every problem. |
+| `HOST`, `PORT` | set by compose | Bind address and port, `0.0.0.0:3140`. |
+| `DATABASE_PATH` | set by compose | `/data/vibecal.sqlite` on the `vibecal-data` volume. |
+| `GOOGLE_MODE` | no | `http` (default) talks to Google. `fake` is an in-memory Google for local development and tests and is refused when `NODE_ENV=production`. Compose does not pass it. |
+
+### Web (`web` service)
+
+| Variable | When | Meaning |
+| --- | --- | --- |
+| `API_URL` | build + runtime | Internal API origin. The `/api/*` rewrite is resolved at build time; server-side rendering reads it at runtime. Compose sets `http://api:3140` for both; you only change it if you rename the service. |
+| `NEXT_PUBLIC_WEB_URL` | build | Public origin for absolute links in the browser bundle. Compose fills it from `WEB_URL`. |
+| `NEXT_PUBLIC_IMPRINT_URL`, `NEXT_PUBLIC_PRIVACY_URL` | build, optional | Footer links on public booking pages (shown only when set). |
+| `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build, optional | Umami analytics; the script loads only when both are set. |
+
+## First start
+
+```sh
+git clone https://github.com/vibelabsdotto/vibecal.git
+cd vibecal
+# create .env with at least WEB_URL, BETTER_AUTH_SECRET, ENCRYPTION_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+chmod 600 .env
+docker compose up -d --build
+docker compose ps                     # both services become healthy
+curl -s https://cal.example.com/api/health    # {"ok":true,"db":true}
+```
+
+Point your reverse proxy at port 3000 of the `web` service. Compose publishes `3000:3000` on all interfaces; if your proxy runs on the same host, you can restrict that to `127.0.0.1:3000:3000`.
+
+1. Open `${WEB_URL}/sign-up` and create your account (name, email, password; the time zone comes from the browser). While the instance has **zero users**, sign-up always works.
+2. Keep `AUTH_DISABLE_SIGNUP=true` (the compose default) so nobody else can register afterwards. Set it to `false` only if you want to host several users.
+3. The new account already has a default schedule "Working hours" (Mon–Fri 09:00–17:00) and an event type `30min`. Your username comes from the email address; change it under **Settings → Profile**.
+4. **Settings → Google Calendar → Connect with Google.** After consent you land on `/settings?google=connected`. On failure the URL carries `?google=error&reason=<code>`; the codes are listed in [CONTRACT.md §13](CONTRACT.md#13-decisions-made-during-implementation).
+5. Choose the target calendar for new events and the calendars that block slots, then share `${WEB_URL}/<username>`.
+
+Health checks: `api` answers `GET /api/health` with `{"ok":true,"db":true}`; `web` answers `GET /health` without calling the API. Both images run as the non-root `node` user.
+
+Rate limits are per client IP: public booking writes 10/min, other public endpoints 120/min. The API trusts `X-Forwarded-For` from private networks, so make sure your proxy sets it.
+
+## Coolify
+
+VibeCal deploys on Coolify as one resource:
+
+- Build pack **Docker Compose**, compose file `docker-compose.yaml` from the repository root.
+- Assign the domain (e.g. `https://cal.example.com`) to the service **`web`**, port **3000**. Do not expose `api`.
+- Set the environment variables in Coolify. `WEB_URL` and every `NEXT_PUBLIC_*` value are **build arguments** of the web image (and `API_URL` is fixed in the compose file at build time), so they must be available at build time: mark them as build variables, and redeploy with a rebuild after changing them.
+- The `vibecal-data` volume is persistent across deploys. Keep a single replica.
+- Add `${WEB_URL}/api/v1/google/callback` as redirect URI in the Google OAuth client for the Coolify domain.
+
+## Backups
+
+All state is in the `vibecal-data` volume: `vibecal.sqlite` plus, because SQLite runs in WAL mode, `vibecal.sqlite-wal` and `vibecal.sqlite-shm`. Recent writes may still sit in the `-wal` file, so copying only the main file of a running database can lose data or produce a torn copy.
+
+Consistent online backup with the SQLite backup API (the image has `better-sqlite3` but no `sqlite3` binary):
+
+```sh
+docker compose exec api node -e "const D=require('better-sqlite3'); new D('/data/vibecal.sqlite',{readonly:true}).backup('/data/backup.sqlite').then(()=>console.log('ok'))"
+docker compose cp api:/data/backup.sqlite ./vibecal-$(date +%F).sqlite
+docker compose exec api rm /data/backup.sqlite
+```
+
+Alternatively stop the API (`docker compose stop api`), copy all three files from the volume, and start it again.
+
+Back up `.env` as well (separately and securely): without the same `ENCRYPTION_KEY`, a restored database cannot decrypt the Google tokens and every host has to reconnect.
+
+To restore: `docker compose stop`, replace `vibecal.sqlite` in the volume with the backup, delete `vibecal.sqlite-wal` and `vibecal.sqlite-shm`, `docker compose up -d`.
+
+## Upgrades
+
+```sh
+git pull
+docker compose up -d --build
+```
+
+Database migrations live in `apps/api/drizzle/` and are applied automatically when the API starts, before it accepts requests; applied migrations are tracked in the `__vibecal_migrations` table. Take a backup before upgrading. Rolling back to an older image after a migration is not supported; restore the backup instead.

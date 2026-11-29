@@ -237,3 +237,46 @@ Production: Coolify (Docker Compose build pack), domain `https://cal.vibelabs.to
 ## 12. Quality gates
 
 Root scripts: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` across all three apps. Required tests: slot engine (DST in `Europe/Berlin` on 2026-03-29 and 2026-10-25, overrides, buffers, minimum notice, booking window, display time zone grouping, interval stepping), crypto round trip, Google client with mocked fetch (create with Meet, pending conference poll, refresh, invalid_grant), booking service (double-booking rejected, reschedule, cancel, tenant isolation), API e2e with supertest for auth + tokens + event types + schedules + public flow (Google mocked), CLI argument parsing and output.
+
+## 13. Decisions made during implementation
+
+Ambiguities resolved while building v1. They are as binding as the sections above.
+
+### Schedules and event types
+
+- `PUT /schedules/:id` with `isDefault: false` on the current default schedule → `409 conflict`. The default moves by sending `isDefault: true` for another schedule, which unsets the old default in the same transaction. The first schedule of a user always becomes the default.
+- An unknown or foreign `scheduleId` in an event-type body (`POST`/`PATCH /event-types`) → `400 bad_request` with `details.scheduleId`.
+- An override row with neither `start` nor `end` (both `null` or absent) = unavailable all day. Only one of the two → `400` (`details["overrides.N"]`). An unavailable row cannot be combined with hour rows on the same date.
+- Limits: schedule names and event-type titles 1–120 characters, token names 1–100 (all trimmed), at most 200 rules and 1000 overrides per schedule, event-type `position` 0–1,000,000.
+- Order: schedules are listed by `createdAt` (ascending), API tokens newest first.
+
+### Slots
+
+- Days without slots are omitted from `slots` (no empty arrays).
+- Touching or overlapping working intervals (also across local midnight) are merged before slots are generated, so a slot may span `12:00–13:00` + `13:00–17:00`.
+- `timeZone` of `GET /slots` and `GET /public/.../slots` is optional and defaults to the user's (authenticated) or the host's (public) time zone. `POST /public/bookings` requires `timeZone` (the attendee's).
+- Slots require an active Google connection: otherwise `409 calendar_not_connected` (public: the host shows as unavailable).
+
+### Bookings
+
+- `status=upcoming` = accepted and not yet ended (`end_time > now`), `past` = accepted and ended, `cancelled` = cancelled. `cursor` is opaque (keyset on start time and id); an invalid cursor → `400`.
+- `GET /bookings/:id` and `POST /bookings/:id/cancel` also accept the booking's `uid`.
+- Reschedule (`POST /public/bookings` with `rescheduleUid`): the booking must belong to the same host (else `404`) and to the same event type (else `400`; a booking whose event type was deleted may move to any event type of the host). It changes only start, end and `reschedule_count` (plus the Google ids if the event had to be recreated). The booking's own current time is not counted as busy, neither in VibeCal nor in Google free/busy. If the Google event was deleted in Google (404/410), a new event with a new Meet link is created. The response is `201 PublicBooking`, like a new booking.
+- Cancel without a usable Google connection (none or `invalid`) still cancels the booking, without deleting a Google event. A Google outage during cancel → `503 calendar_unavailable` and nothing changes.
+
+### Google
+
+- `GoogleStatus.connected` is `true` whenever a connection row exists; `status` says `active` or `invalid`. The public `available` flag and `/me.googleConnected` are `true` only for an `active` connection.
+- The target calendar is stored as the primary calendar's real id (e.g. the account email), not the literal `primary`, once the calendar list is synced. If the target disappears or loses owner/writer access on a sync, it falls back to the primary calendar.
+- Stored tokens that cannot be decrypted (e.g. changed `ENCRYPTION_KEY`) mark the connection `invalid`, like `invalid_grant`.
+- Free/busy: a `notFound` error for a single calendar is ignored (that calendar contributes no busy times); any other free/busy error → `503 calendar_unavailable`.
+- `POST /google/connect` without configured OAuth client → `503 calendar_unavailable`.
+- Callback failure reasons (`/settings?google=error&reason=<code>`): `invalid_state` (missing, forged or expired state, or the user no longer exists), `sign_in_required` (no session), `session_mismatch` (signed in as another user), `access_denied` (consent declined), `oauth_error` (any other `error` from Google), `missing_code`, `missing_scope` (calendar scopes not granted), `no_refresh_token` (Google returned none and no reusable token of the same account exists), `exchange_failed` (token exchange, userinfo or calendar list failed), `not_configured` (no OAuth client).
+
+### CLI
+
+- Commands that wrap a `204` print `{"deleted":true,"id":"…"}` (event types, schedules), `{"revoked":true,"id":"…"}` (tokens) and `{"disconnected":true}` (Google) with `--json`.
+- `--start` accepts ISO-8601 with offset (`…Z`, `…+01:00`) or a local `YYYY-MM-DDTHH:MM`, interpreted in `--timezone` (default: the profile time zone).
+- `--from` / `--to` accept `YYYY-MM-DD`, `today`, `tomorrow` and `+N` (days from today in the user's time zone).
+- `default` works wherever a schedule id is expected.
+- Destructive commands (`event-types delete`, `schedules delete`, `bookings cancel`, `google disconnect`, `tokens revoke`) need `--yes` when stdin/stderr is not a TTY; without it they exit `2` before sending any request.
