@@ -39,8 +39,8 @@ services:
     restart: unless-stopped
     environment:
       API_URL: http://api:3140
-    ports:
-      - "3000:3000"
+    expose:
+      - "3000"
     depends_on:
       api:
         condition: service_healthy

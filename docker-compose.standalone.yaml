@@ -1,0 +1,7 @@
+# Publishes the web service on the host for setups without a reverse proxy network
+# (for example a single VPS with Caddy or nginx in front):
+#   docker compose -f docker-compose.yaml -f docker-compose.standalone.yaml up -d
+services:
+  web:
+    ports:
+      - "${VIBECAL_PORT:-3000}:3000"
