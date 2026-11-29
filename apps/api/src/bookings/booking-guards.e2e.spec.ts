@@ -140,6 +140,46 @@ describe('booking limits against invitation spam (e2e)', () => {
   });
 });
 
+describe('reschedule limit against update spam (e2e)', () => {
+  let t: TestApp;
+  let host: TestUser;
+  const { slots, book } = harness(
+    () => t,
+    () => host,
+  );
+
+  beforeAll(async () => {
+    t = await createTestApp({
+      env: { GOOGLE_MODE: 'fake', BOOKING_RESCHEDULE_LIMIT: '2' },
+    });
+    host = await signUpUser(t, { timeZone: TZ });
+    await connectGoogle(t, host);
+  });
+
+  afterAll(async () => {
+    await t.close();
+  });
+
+  it('allows BOOKING_RESCHEDULE_LIMIT reschedules per booking, then answers 429 booking_limit', async () => {
+    const free = await slots();
+    const created = await book(free[0]);
+    expect(created.status).toBe(201);
+    const uid = created.body.uid as string;
+    expect((await book(free[1], { rescheduleUid: uid })).status).toBe(201);
+    expect((await book(free[2], { rescheduleUid: uid })).status).toBe(201);
+    const blocked = await book(free[3], { rescheduleUid: uid });
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error).toBe('booking_limit');
+    const row = t.database.db
+      .select()
+      .from(bookings)
+      .where(eq(bookings.uid, uid))
+      .get()!;
+    expect(row.rescheduleCount).toBe(2);
+    expect(row.startTime).toBe(free[2]);
+  });
+});
+
 describe('Google event content, sync state and caches (e2e)', () => {
   let t: TestApp;
   let fake: FakeGoogleClient;

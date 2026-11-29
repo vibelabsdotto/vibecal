@@ -25,6 +25,8 @@ export interface AppConfigValues {
   bookingLimitPerAttendee: number;
   /** Bookings created per host per rolling hour, cancelled ones included. */
   bookingLimitPerHour: number;
+  /** Times one booking may be rescheduled by the invitee. */
+  rescheduleLimit: number;
   /** Cloudflare Turnstile secret; null = no captcha. */
   turnstileSecretKey: string | null;
 }
@@ -51,6 +53,7 @@ export class AppConfig implements AppConfigValues {
   readonly clientIpHeader!: string | null;
   readonly bookingLimitPerAttendee!: number;
   readonly bookingLimitPerHour!: number;
+  readonly rescheduleLimit!: number;
   readonly turnstileSecretKey!: string | null;
 
   constructor(values: AppConfigValues) {
@@ -205,6 +208,13 @@ export function loadConfig(env: Env = process.env): AppConfig {
     problems,
   );
 
+  const rescheduleLimit = positiveInt(
+    'BOOKING_RESCHEDULE_LIMIT',
+    value('BOOKING_RESCHEDULE_LIMIT'),
+    3,
+    problems,
+  );
+
   if (problems.length > 0 || !betterAuthSecret || !encryptionKey) {
     throw new ConfigError(problems);
   }
@@ -225,6 +235,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     clientIpHeader,
     bookingLimitPerAttendee,
     bookingLimitPerHour,
+    rescheduleLimit,
     turnstileSecretKey: value('TURNSTILE_SECRET_KEY') ?? null,
   });
 }

@@ -347,6 +347,11 @@ export class BookingsService {
       throw badRequest('rescheduleUid belongs to a different event type');
     }
     assertChangeable(booking);
+    if (booking.rescheduleCount >= this.config.rescheduleLimit) {
+      throw bookingLimit(
+        'This booking cannot be rescheduled again, please cancel it and book a new time',
+      );
+    }
     await this.assertSlot(
       host.id,
       eventType,

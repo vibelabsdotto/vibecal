@@ -62,6 +62,7 @@ VibeCal asks for offline access with `prompt=consent`, so Google issues a refres
 | `CLIENT_IP_HEADER` | no (recommended behind Cloudflare) | Request header that carries the visitor IP for all rate limits, e.g. `cf-connecting-ip`. Set the same value on `web`. See [Client IP and rate limits](#client-ip-and-rate-limits). |
 | `BOOKING_LIMIT_PER_ATTENDEE` | no (default `3`) | Accepted future bookings one attendee email may hold per host. More → `429 booking_limit`. |
 | `BOOKING_LIMIT_PER_HOUR` | no (default `20`) | Bookings created per host in a rolling hour, cancelled ones included. More → `429 booking_limit`. |
+| `BOOKING_RESCHEDULE_LIMIT` | no (default `3`) | Times one booking may be rescheduled by the invitee; each move makes Google send an update mail. More → `429 booking_limit`. |
 | `TURNSTILE_SECRET_KEY` | no | Cloudflare Turnstile secret. With it (and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` on the web build) create and reschedule need a solved captcha (`400 captcha_failed`). |
 | `NODE_ENV` | set by compose | `production` in compose. Production refuses to start when `WEB_URL`, `BETTER_AUTH_SECRET` or `ENCRYPTION_KEY` is missing or invalid, and lists every problem. |
 | `HOST`, `PORT` | set by compose | Bind address and port, `0.0.0.0:3140`. |
@@ -115,7 +116,7 @@ The resolved IP is written by the API into an internal header that it overwrites
 
 Every booking makes Google send an invitation from the host's account, so public booking pages are guarded:
 
-- Per host, one attendee email can hold at most `BOOKING_LIMIT_PER_ATTENDEE` (3) upcoming bookings, and at most `BOOKING_LIMIT_PER_HOUR` (20) bookings are created per hour, cancelled ones included. Beyond that the API answers `429 booking_limit`.
+- Per host, one attendee email can hold at most `BOOKING_LIMIT_PER_ATTENDEE` (3) upcoming bookings, and at most `BOOKING_LIMIT_PER_HOUR` (20) bookings are created per hour, cancelled ones included, and one booking can be rescheduled at most `BOOKING_RESCHEDULE_LIMIT` (3) times. Beyond that the API answers `429 booking_limit`.
 - The invitee's notes never go into the Google invitation (only into VibeCal), and URLs, e-mail addresses and line breaks are removed from the name before it becomes the event title.
 - Optional Cloudflare Turnstile: create a widget in the Cloudflare dashboard (*Turnstile → Add widget*, hostname = your `WEB_URL` host), then set `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (web **build** argument, rebuild) and `TURNSTILE_SECRET_KEY` (api runtime). With both unset nothing changes.
 
