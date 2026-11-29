@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronsUpDown, LogOut } from "lucide-react";
+import { ChevronsUpDown, ExternalLink, LogOut } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
@@ -20,7 +20,7 @@ import { authClient } from "@/lib/auth-client";
 import type { User } from "@/lib/types";
 import { initials } from "@/lib/utils";
 
-export function NavUser({ user }: { user: Pick<User, "name" | "email"> }) {
+export function NavUser({ user }: { user: Pick<User, "name" | "email" | "username"> }) {
   const { isMobile } = useSidebar();
   const { t } = useI18n();
   const router = useRouter();
@@ -78,6 +78,11 @@ export function NavUser({ user }: { user: Pick<User, "name" | "email"> }) {
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
+              <DropdownMenuItem render={<a href={`/${user.username}`} target="_blank" rel="noreferrer" />}>
+                <ExternalLink aria-hidden="true" />
+                {t.dashboard.user.publicPage}
+                <span className="ml-auto truncate font-mono text-xs text-muted-foreground">/{user.username}</span>
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={busy} onClick={signOut}>
                 <LogOut aria-hidden="true" />
                 {busy ? t.dashboard.user.signingOut : t.dashboard.user.signOut}
