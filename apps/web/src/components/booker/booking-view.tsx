@@ -15,7 +15,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -165,10 +165,10 @@ export function BookingView({ booking: initial, lang }: { booking: PublicBooking
             {!cancelled &&
               (booking.meetUrl ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" nativeButton={false} render={<a href={booking.meetUrl} target="_blank" rel="noopener noreferrer" />}>
+                  <a href={booking.meetUrl} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ size: "sm" }))}>
                     {tb.joinMeet}
                     <ExternalLink data-icon="inline-end" aria-hidden="true" />
-                  </Button>
+                  </a>
                   <CopyButton text={booking.meetUrl} label={tb.copyLink} />
                 </div>
               ) : (
@@ -195,9 +195,9 @@ export function BookingView({ booking: initial, lang }: { booking: PublicBooking
           <span className="text-muted-foreground">{tb.needChange}</span>
           <div className="flex gap-2">
             {rescheduleHref && (
-              <Button variant="outline" nativeButton={false} render={<Link href={rescheduleHref} />}>
+              <Link href={rescheduleHref} className={cn(buttonVariants({ variant: "outline" }))}>
                 {tb.reschedule}
-              </Button>
+              </Link>
             )}
             <Button variant="outline" onClick={() => setCancelOpen(true)}>
               {tb.cancel}
@@ -207,9 +207,9 @@ export function BookingView({ booking: initial, lang }: { booking: PublicBooking
       )}
 
       <div className="flex justify-center border-t px-6 py-5 sm:rounded-b-2xl">
-        <Button variant="link" size="sm" nativeButton={false} render={<Link href={profileHref} />}>
+        <Link href={profileHref} className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
           {tb.bookAnother}
-        </Button>
+        </Link>
       </div>
 
       <AlertDialog open={cancelOpen} onOpenChange={(open) => !cancelling && setCancelOpen(open)}>
