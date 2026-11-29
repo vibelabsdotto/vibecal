@@ -120,10 +120,27 @@ vibecal google status --json
 - Wrong calendar: `vibecal google calendars`, then `vibecal google set --target <calendarId>` (needs owner/writer access) and `--conflicts id1,id2` for calendars whose busy times should block slots. `vibecal google sync` refreshes the list.
 - `calendar_unavailable` (503): Google is unreachable; VibeCal refuses to show slots rather than risk double bookings. Retry later.
 
+### Manage accounts and registration (admin token only)
+
+`vibecal me --json` shows `role`; the `admin` commands need an admin's token (others get `forbidden`, exit 1).
+
+```sh
+vibecal admin users list --json
+vibecal admin users create --name "Grace Hopper" --email grace@example.com   # signs in with Google using that email
+printf %s "$PASSWORD" | vibecal admin users create --name "Grace Hopper" --email grace@example.com --password-stdin
+vibecal admin users update grace@example.com --role admin
+vibecal admin users delete grace@example.com --yes                          # only after confirmation
+vibecal admin settings set --signup closed                                  # only admins create accounts then
+```
+
+- Admin-created accounts get a username, working hours and `30min`, even while registration is closed. Google sign-in does not connect the calendar; the new user still connects it in Settings.
+- At least one admin must remain, and nobody deletes their own account (`409 conflict`).
+- Passwords only via `--password-stdin`, never as an argument or in chat logs.
+
 ## Safety rules
 
-- **Confirm with the human before** booking, rescheduling or cancelling on their behalf, before deleting event types or schedules, before `google disconnect`, and before revoking tokens. State exactly what will happen and who gets notified.
-- Pass `--yes` only after that confirmation. Without a terminal, destructive commands (`event-types delete`, `schedules delete`, `bookings cancel`, `google disconnect`, `tokens revoke`) refuse with exit code 2 unless `--yes` is given. Don't work around it.
+- **Confirm with the human before** booking, rescheduling or cancelling on their behalf, before deleting event types or schedules, before `google disconnect`, before revoking tokens, and before deleting accounts or changing roles or registration. State exactly what will happen and who gets notified.
+- Pass `--yes` only after that confirmation. Without a terminal, destructive commands (`event-types delete`, `schedules delete`, `bookings cancel`, `google disconnect`, `tokens revoke`, `admin users delete`) refuse with exit code 2 unless `--yes` is given. Don't work around it.
 - Never invent attendee emails. A typo sends a real calendar invitation to a stranger.
 - Changing `me update --username` changes every public booking URL; only on explicit request.
 - Never print, log or store API tokens anywhere except the CLI config via `auth login --token-stdin`.

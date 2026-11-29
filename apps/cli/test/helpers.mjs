@@ -50,6 +50,7 @@ export const ME = {
   name: "Ada",
   email: "ada@example.com",
   username: "ada",
+  role: "admin",
   timeZone: "Europe/Berlin",
   locale: "de",
   timeFormat: 24,

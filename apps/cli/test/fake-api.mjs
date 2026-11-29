@@ -14,6 +14,10 @@ export function createFakeApi({ token, me, origin }) {
     tokens: [{ id: randomUUID(), name: "cli", prefix: token.slice(0, 12), createdAt: now, lastUsedAt: now }],
     google: { connected: false, status: null, email: null, targetCalendarId: null, calendars: [] },
     slots: null,
+    users: [
+      { id: me.id, name: me.name, email: me.email, username: me.username, role: "admin", createdAt: now, hasPassword: true, googleSignInLinked: false, calendarConnected: false, upcomingBookings: 0 },
+    ],
+    settings: { signupOpen: true },
   };
   const scheduleId = randomUUID();
   state.schedules.push({
@@ -212,6 +216,38 @@ export function createFakeApi({ token, me, origin }) {
     if (path === "/google" && method === "DELETE") {
       state.google = { connected: false, status: null, email: null, targetCalendarId: null, calendars: [] };
       return json(204, null);
+    }
+
+    if (path.startsWith("/admin/")) {
+      if (state.me.role !== "admin") return json(403, { error: "forbidden", message: "This action requires an admin account" });
+      if (path === "/admin/users" && method === "GET") return json(200, { items: state.users });
+      if (path === "/admin/users" && method === "POST") {
+        const email = String(body.email).toLowerCase();
+        if (state.users.some((u) => u.email === email)) return json(409, { error: "conflict", message: "A user with this email already exists" });
+        const user = { id: randomUUID(), name: body.name, email, username: email.split("@")[0], role: body.role ?? "user", createdAt: now, hasPassword: typeof body.password === "string", googleSignInLinked: false, calendarConnected: false, upcomingBookings: 0 };
+        state.users.push(user);
+        return json(201, user);
+      }
+      if (path === "/admin/settings" && method === "GET") return json(200, state.settings);
+      if (path === "/admin/settings" && method === "PATCH") {
+        state.settings = { signupOpen: body.signupOpen };
+        return json(200, state.settings);
+      }
+      const um = /^\/admin\/users\/([^/]+)$/.exec(path);
+      const user = um && state.users.find((u) => u.id === um[1]);
+      if (!user) return notFound();
+      const admins = state.users.filter((u) => u.role === "admin").length;
+      if (method === "PATCH") {
+        if (user.role === "admin" && body.role === "user" && admins <= 1) return json(409, { error: "conflict", message: "At least one admin must remain" });
+        Object.assign(user, body);
+        return json(200, user);
+      }
+      if (method === "DELETE") {
+        if (user.id === state.me.id) return json(409, { error: "conflict", message: "You cannot delete your own account" });
+        state.users = state.users.filter((u) => u !== user);
+        return json(204, null);
+      }
+      return notFound();
     }
 
     if (path === "/tokens" && method === "GET") return json(200, { items: state.tokens });

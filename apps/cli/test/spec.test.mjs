@@ -14,9 +14,11 @@ const CONTRACT_COMMANDS = [
   "schedules set-default", "schedules override", "schedules clear-override", "slots",
   "bookings list", "bookings get", "bookings cancel", "bookings create", "bookings reschedule",
   "google status", "google connect", "google calendars", "google set", "google sync", "google disconnect",
-  "tokens list", "tokens create", "tokens revoke", "help", "commands",
+  "tokens list", "tokens create", "tokens revoke",
+  "admin users list", "admin users create", "admin users update", "admin users delete", "admin settings get", "admin settings set",
+  "help", "commands",
 ];
-const DESTRUCTIVE = ["event-types delete", "schedules delete", "bookings cancel", "google disconnect", "tokens revoke"];
+const DESTRUCTIVE = ["event-types delete", "schedules delete", "bookings cancel", "google disconnect", "tokens revoke", "admin users delete"];
 
 /** Minimal shell word splitting for examples ('…', "…", plain words). */
 function words(line) {

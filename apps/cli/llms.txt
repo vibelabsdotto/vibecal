@@ -1,6 +1,6 @@
 # vibecal CLI
 
-> Command line for VibeCal, a self-hosted scheduling app (Calendly-style) with Google Calendar and Google Meet. Use it to manage event types (booking links), availability, bookings, the Google Calendar connection and API tokens of one host account.
+> Command line for VibeCal, a self-hosted scheduling app (Calendly-style) with Google Calendar and Google Meet. Use it to manage event types (booking links), availability, bookings, the Google Calendar connection and API tokens of one host account, and (with an admin token) the accounts and registration of the instance.
 
 Run `vibecal commands --json` for the full machine-readable spec (description, usage, example, args, flags with type/default/choices) and `vibecal help <command>` for one command. Every command supports `--json` (exact API JSON on stdout).
 
@@ -9,7 +9,7 @@ Run `vibecal commands --json` for the full machine-readable spec (description, u
 - Instance = web origin. Select with `--context <name>` or `--instance <url>`; otherwise VIBECAL_INSTANCE, then the current local (./.vibecal) or global (~/.config/vibecal) context.
 - Token: VIBECAL_TOKEN or the token stored by `printf %s "$TOKEN" | vibecal auth login --token-stdin`. Never put a token in argv.
 - Exit codes: 0 ok, 1 API/connection/check failure (`{error, message, details?}` with --json), 2 usage error.
-- Destructive commands (event-types delete, schedules delete, bookings cancel, google disconnect, tokens revoke) need `--yes` without a TTY. Ask the human first.
+- Destructive commands (event-types delete, schedules delete, bookings cancel, google disconnect, tokens revoke, admin users delete) need `--yes` without a TTY. Ask the human first.
 - Refs: event type `<id|slug>`, schedule `<id|default>`, booking `<id|uid>`. Days: YYYY-MM-DD, today, tomorrow, +N. Starts: ISO with offset or local YYYY-MM-DDTHH:MM in --timezone.
 - Times in human output are in the user's profile time zone; JSON times are UTC ISO.
 
@@ -31,6 +31,7 @@ Run `vibecal commands --json` for the full machine-readable spec (description, u
 - `vibecal bookings reschedule <uid> --start <slot>`, `vibecal bookings cancel <id|uid> [--reason] --yes`
 - `vibecal google status`, `vibecal google connect` (prints OAuth URL for a browser), `vibecal google calendars`, `vibecal google set [--target] [--conflicts a,b|none]`, `vibecal google sync`, `vibecal google disconnect --yes`
 - `vibecal tokens list`, `vibecal tokens create --name <n>` (prints the token once), `vibecal tokens revoke <id> --yes`
+- Admin token only: `vibecal admin users list`, `vibecal admin users create --name <n> --email <e> [--role admin|user] [--password-stdin]` (no password = Google sign-in with that email; password only via stdin), `vibecal admin users update <id|email> [--name] [--role admin|user]`, `vibecal admin users delete <id|email> --yes`, `vibecal admin settings get`, `vibecal admin settings set --signup open|closed`
 
 ## Docs
 

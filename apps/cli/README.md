@@ -52,7 +52,7 @@ Pass the token from a secret manager or an environment variable; do not type it 
 
 ### Destructive commands
 
-`event-types delete`, `schedules delete`, `bookings cancel`, `google disconnect` and `tokens revoke` ask `[y/N]` in an interactive terminal. Without a terminal (agents, scripts, CI) they refuse with exit code 2 unless `--yes` is given. Confirm with the owner before passing `--yes`.
+`event-types delete`, `schedules delete`, `bookings cancel`, `google disconnect`, `tokens revoke` and `admin users delete` ask `[y/N]` in an interactive terminal. Without a terminal (agents, scripts, CI) they refuse with exit code 2 unless `--yes` is given. Confirm with the owner before passing `--yes`.
 
 ### References
 
@@ -190,6 +190,17 @@ vibecal bookings cancel "$UID" --reason "Sorry, I am sick" --yes
 | `vibecal tokens list` | Name, prefix, created, last used (never the token) |
 | `vibecal tokens create --name <n>` | Create a token and print it once (unredacted only here) |
 | `vibecal tokens revoke <id> --yes` | Revoke; warns when it is the token the CLI is using |
+
+### Admin (token of an admin account; others get `forbidden`)
+
+| Command | What it does |
+| --- | --- |
+| `vibecal admin users list` | All accounts: name, email, username, role, sign-in methods, calendar connected, upcoming bookings |
+| `vibecal admin users create --name <n> --email <e> [--role admin\|user] [--password-stdin]` | Create an account, also while registration is closed (username, working hours and `30min` as on sign-up). Without a password the person signs in with Google using that email. The password is read only from stdin: `printf %s "$PASSWORD" \| vibecal admin users create … --password-stdin` |
+| `vibecal admin users update <id\|email> [--name <n>] [--role admin\|user]` | Rename or change the role; the last admin cannot be demoted (`conflict`) |
+| `vibecal admin users delete <id\|email> --yes` | Delete the account with all its data and disconnect its Google Calendar; not your own account, not the last admin |
+| `vibecal admin settings get` | Whether public registration is open |
+| `vibecal admin settings set --signup open\|closed` | Open or close public registration (email and Google sign-up of new accounts) |
 
 ## Development
 
