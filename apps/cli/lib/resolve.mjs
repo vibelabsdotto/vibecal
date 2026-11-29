@@ -35,7 +35,10 @@ export async function eachBooking(client, query, visit) {
   } while (cursor);
 }
 
-/** Booking id for an id or uid; a uid is looked up among upcoming bookings (the only ones that can still change). */
+/**
+ * Booking id for an id or uid. A uid is looked up among upcoming bookings (the
+ * only ones that can still change); a known cancelled or past uid is a conflict.
+ */
 export async function resolveBookingId(client, ref) {
   if (isId(ref)) return ref;
   let found = null;
@@ -43,8 +46,13 @@ export async function resolveBookingId(client, ref) {
     if (item.uid === ref) found = item;
     return Boolean(found);
   });
-  if (!found) throw notFound(`No upcoming booking with uid "${ref}". See: vibecal bookings list`);
-  return found.id;
+  if (found) return found.id;
+  const known = await client.get(`/public/bookings/${encodeURIComponent(ref)}`).catch((error) => {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  });
+  if (!known) throw notFound(`No booking with uid "${ref}". See: vibecal bookings list`);
+  throw new ApiError(`Booking ${ref} is ${known.status === "cancelled" ? "already cancelled" : "in the past"} and cannot be changed.`, { status: 409, code: "conflict" });
 }
 
 /** Booking uid for an id or uid. */

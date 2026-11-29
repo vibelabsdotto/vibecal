@@ -270,6 +270,9 @@ test("bookings cancel by uid resolves the id and cancels as host", async () => {
   const again = await run(["bookings", "cancel", id, "--yes", "--json"]);
   assert.equal(again.code, 1);
   assert.equal(again.json.error, "conflict");
+  const againByUid = await run(["bookings", "cancel", booking.uid, "--yes", "--json"]);
+  assert.equal(againByUid.code, 1);
+  assert.deepEqual(againByUid.json, { error: "conflict", message: `Booking ${booking.uid} is already cancelled and cannot be changed.` });
   const unknown = await run(["bookings", "cancel", "doesnotexist", "--yes", "--json"]);
   assert.equal(unknown.json.error, "not_found");
 });
