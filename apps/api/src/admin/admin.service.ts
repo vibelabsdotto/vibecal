@@ -70,7 +70,7 @@ export class AdminService {
             {
               name: input.name,
               email: input.email,
-              emailVerified: false,
+              emailVerified: true,
               timeZone: admin.timeZone,
               locale: admin.locale,
             },

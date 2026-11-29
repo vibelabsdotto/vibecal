@@ -55,6 +55,15 @@ describe('admin promotion (migration 0002_admin_roles and start-up invariant)', 
       { id: 'owner', role: 'admin' },
     ]);
     expect(
+      sqlite
+        .prepare('select id, email_verified as v from user order by id')
+        .all(),
+    ).toEqual([
+      { id: 'later', v: 0 },
+      { id: 'newest', v: 0 },
+      { id: 'owner', v: 1 },
+    ]);
+    expect(
       sqlite.prepare('select count(*) as n from instance_settings').get(),
     ).toEqual({ n: 0 });
     sqlite.close();

@@ -40,6 +40,6 @@ export function hasUsers(db: Db): boolean {
  */
 export function promoteIfNoAdmin(db: Db, userId: string): void {
   db.run(
-    sql`update ${user} set role = 'admin' where id = ${userId} and not exists (select 1 from ${user} where role = 'admin')`,
+    sql`update ${user} set role = 'admin', email_verified = 1 where id = ${userId} and not exists (select 1 from ${user} where role = 'admin')`,
   );
 }

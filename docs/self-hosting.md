@@ -43,7 +43,7 @@ VibeCal needs a Google OAuth client so each host can connect their Google Calend
 
    Copy the client ID and client secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. For local development with real Google, create a second client (or add to the same one) with `http://localhost:3040`, `http://localhost:3040/api/v1/google/callback` and `http://localhost:3040/api/auth/callback/google`. A missing sign-in redirect URI shows up as `redirect_uri_mismatch` on Google's page.
 
-Google sign-in is offered automatically when both values are set. It only identifies the person; it never connects the calendar, which stays the separate step under **Settings → Google Calendar**. A Google sign-in whose verified email equals an existing account's email signs into that account and links Google to it.
+Google sign-in is offered automatically when both values are set. It only identifies the person; it never connects the calendar, which stays the separate step under **Settings → Google Calendar**. A Google sign-in links automatically to an existing account with the same email only if that account was created by an admin or is an admin; self-registered password accounts link Google themselves under **Settings → Sign-in methods** (this prevents pre-registering someone else's address).
 
 VibeCal asks for offline access with `prompt=consent`, so Google issues a refresh token on every connect. Tokens are stored encrypted with `ENCRYPTION_KEY`.
 

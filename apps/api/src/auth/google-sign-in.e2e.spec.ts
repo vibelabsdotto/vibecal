@@ -220,16 +220,34 @@ describe('Google sign-in (e2e, Google token endpoint mocked)', () => {
     );
   });
 
-  it('links Google to an existing email + password user, who may unlink it again', async () => {
+  it('never auto-links Google to a self-registered (unverified) account; its owner links it from Settings', async () => {
     const opened = await openSignUp();
     expect(opened).toBe(true);
     const host = await signUpUser(t, { email: 'host@example.com' });
-    const { res, cookie } = await googleRoundTrip({
+    const { res } = await googleRoundTrip({
       sub: 'google-sub-host',
       email: 'host@example.com',
     });
-    expect(res.headers.location).toBe('/bookings');
-    const me = await request(t.server).get('/api/v1/me').set('Cookie', cookie);
+    const refused = new URL(String(res.headers.location), t.config.webUrl);
+    expect(refused.pathname).toBe('/sign-in');
+    expect(refused.searchParams.get('error')).toBeTruthy();
+    expect(googleAccount(host.id)).toBeUndefined();
+
+    const linked = await googleRoundTrip(
+      { sub: 'google-sub-host', email: 'host@example.com' },
+      { link: host },
+    );
+    expect(linked.res.headers.location).toBe('/settings');
+    expect(googleAccount(host.id)?.accountId).toBe('google-sub-host');
+
+    const signedIn = await googleRoundTrip({
+      sub: 'google-sub-host',
+      email: 'host@example.com',
+    });
+    expect(signedIn.res.headers.location).toBe('/bookings');
+    const me = await request(t.server)
+      .get('/api/v1/me')
+      .set('Cookie', signedIn.cookie);
     expect(me.body.id).toBe(host.id);
 
     const unlink = await request(t.server)
@@ -241,13 +259,6 @@ describe('Google sign-in (e2e, Google token endpoint mocked)', () => {
       google: { available: true, linked: false, email: null },
     });
     expect(googleAccount(host.id)).toBeUndefined();
-
-    const relinked = await googleRoundTrip(
-      { sub: 'google-sub-host', email: 'host@example.com' },
-      { link: host },
-    );
-    expect(relinked.res.headers.location).toBe('/settings');
-    expect(googleAccount(host.id)?.accountId).toBe('google-sub-host');
   });
 
   it('refuses an explicit link of a Google account with a different email', async () => {

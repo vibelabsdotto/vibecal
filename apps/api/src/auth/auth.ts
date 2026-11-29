@@ -55,7 +55,6 @@ export function createAuth(db: Db, config: AppConfig) {
       accountLinking: {
         enabled: true,
         trustedProviders: ['google'],
-        requireLocalEmailVerified: false,
       },
     },
     disabledPaths: ['/update-user', '/change-email', '/delete-user'],

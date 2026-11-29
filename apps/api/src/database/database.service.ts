@@ -99,4 +99,7 @@ export function ensureAdmin(sqlite: Database.Database): void {
          and not exists (select 1 from user where role = 'admin')`,
     )
     .run();
+  sqlite
+    .prepare(`update user set email_verified = 1 where role = 'admin'`)
+    .run();
 }
