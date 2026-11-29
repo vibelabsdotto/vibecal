@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { parseEncryptionKey } from '../common/crypto';
 
 export type NodeEnv = 'development' | 'production' | 'test';
+export type GoogleMode = 'http' | 'fake';
 
 export interface AppConfigValues {
   nodeEnv: NodeEnv;
@@ -15,6 +16,8 @@ export interface AppConfigValues {
   encryptionKey: Buffer;
   googleClientId: string | null;
   googleClientSecret: string | null;
+  /** `fake` = in-memory Google client, development and test only. */
+  googleMode: GoogleMode;
   authDisableSignup: boolean;
 }
 
@@ -35,6 +38,7 @@ export class AppConfig implements AppConfigValues {
   readonly encryptionKey!: Buffer;
   readonly googleClientId!: string | null;
   readonly googleClientSecret!: string | null;
+  readonly googleMode!: GoogleMode;
   readonly authDisableSignup!: boolean;
 
   constructor(values: AppConfigValues) {
@@ -145,6 +149,15 @@ export function loadConfig(env: Env = process.env): AppConfig {
     );
   }
 
+  const googleMode = value('GOOGLE_MODE') ?? 'http';
+  if (googleMode !== 'http' && googleMode !== 'fake') {
+    problems.push('GOOGLE_MODE must be http or fake');
+  } else if (googleMode === 'fake' && production) {
+    problems.push(
+      'GOOGLE_MODE=fake is only allowed when NODE_ENV is development or test',
+    );
+  }
+
   const disableSignup = value('AUTH_DISABLE_SIGNUP') ?? 'false';
   if (disableSignup !== 'true' && disableSignup !== 'false') {
     problems.push('AUTH_DISABLE_SIGNUP must be true or false');
@@ -165,6 +178,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     encryptionKey,
     googleClientId,
     googleClientSecret,
+    googleMode: googleMode === 'fake' ? 'fake' : 'http',
     authDisableSignup: disableSignup === 'true',
   });
 }

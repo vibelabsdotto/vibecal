@@ -46,4 +46,17 @@ describe('loadConfig', () => {
       loadConfig({ ...production, AUTH_DISABLE_SIGNUP: 'yes' }),
     ).toThrow('AUTH_DISABLE_SIGNUP');
   });
+
+  it('allows GOOGLE_MODE=fake only in development and test', () => {
+    expect(loadConfig({ NODE_ENV: 'test' }).googleMode).toBe('http');
+    expect(
+      loadConfig({ NODE_ENV: 'development', GOOGLE_MODE: 'fake' }).googleMode,
+    ).toBe('fake');
+    expect(() => loadConfig({ ...production, GOOGLE_MODE: 'fake' })).toThrow(
+      'GOOGLE_MODE=fake',
+    );
+    expect(() => loadConfig({ NODE_ENV: 'test', GOOGLE_MODE: 'mock' })).toThrow(
+      'GOOGLE_MODE',
+    );
+  });
 });
