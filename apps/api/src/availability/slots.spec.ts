@@ -139,6 +139,82 @@ describe('slot engine', () => {
     });
   });
 
+  describe('slot grid is independent of the requested range', () => {
+    const always: ScheduleInput = {
+      timeZone: BERLIN,
+      rules: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
+        weekday,
+        startMinute: 0,
+        endMinute: 1440,
+      })),
+      overrides: [],
+    };
+    const lateShift: ScheduleInput = {
+      timeZone: BERLIN,
+      rules: [0, 1, 2, 3, 4, 5, 6].flatMap((weekday) => [
+        { weekday, startMinute: 0, endMinute: 2 * 60 },
+        { weekday, startMinute: 20 * 60 + 5, endMinute: 1440 },
+      ]),
+      overrides: [{ date: '2026-03-28', startMinute: 7 * 60, endMinute: 1440 }],
+    };
+    const cases: { name: string; schedule: ScheduleInput; days: string[] }[] =
+      [
+        {
+          name: '24/7',
+          schedule: always,
+          days: ['2026-12-10', '2026-03-29', '2026-10-25'],
+        },
+        {
+          name: 'evening + early morning with an override',
+          schedule: lateShift,
+          days: ['2026-03-28', '2026-03-29', '2026-10-25'],
+        },
+      ];
+    const durations = [25, 50, 90];
+
+    for (const { name, schedule, days } of cases) {
+      for (const duration of durations) {
+        it(`${name}, ${duration} min: day D looks the same whatever from is`, () => {
+          for (const day of days) {
+            const single = slots({
+              schedule,
+              eventType: { ...thirty, durationMinutes: duration },
+              from: day,
+              to: day,
+            }).slots[day];
+            expect(single?.length).toBeGreaterThan(0);
+            for (const back of [1, 2, 9, 20, 41]) {
+              const from = new Date(Date.parse(day) - back * 86_400_000)
+                .toISOString()
+                .slice(0, 10);
+              const wide = slots({
+                schedule,
+                eventType: { ...thirty, durationMinutes: duration },
+                from,
+                to: day,
+              }).slots[day];
+              expect(wide).toEqual(single);
+            }
+          }
+        });
+      }
+    }
+
+    it('starts every day of a 24/7 schedule at local midnight (50 min)', () => {
+      const result = slots({
+        schedule: always,
+        eventType: { ...thirty, durationMinutes: 50 },
+        from: '2026-12-01',
+        to: '2026-12-31',
+      });
+      expect(result.slots['2026-12-10']?.slice(0, 3)).toEqual([
+        '2026-12-09T23:00:00.000Z',
+        '2026-12-09T23:50:00.000Z',
+        '2026-12-10T00:40:00.000Z',
+      ]);
+    });
+  });
+
   describe('DST in Europe/Berlin', () => {
     const allDaySunday: ScheduleInput = {
       timeZone: BERLIN,

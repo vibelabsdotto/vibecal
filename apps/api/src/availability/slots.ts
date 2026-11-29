@@ -151,14 +151,15 @@ export function subtractInterval(
 }
 
 /**
- * Working intervals in UTC for every schedule-local date that can touch
- * `range`: the override rows of a date if any exist (both minutes null =
- * unavailable all day), else the rules of that weekday.
+ * Working intervals in UTC per schedule-local date that can touch `range`:
+ * the override rows of a date if any exist (both minutes null = unavailable
+ * all day), else the rules of that weekday. Intervals of one date are merged;
+ * dates stay separate, so each date's slot grid starts at its own intervals.
  */
-export function workingIntervals(
+export function workingDays(
   schedule: ScheduleInput,
   range: Interval,
-): Interval[] {
+): { date: string; intervals: Interval[] }[] {
   const overridesByDate = new Map<string, ScheduleOverrideInput[]>();
   for (const override of schedule.overrides) {
     const list = overridesByDate.get(override.date) ?? [];
@@ -167,7 +168,7 @@ export function workingIntervals(
   }
   const first = addDays(localDate(range.start, schedule.timeZone), -1);
   const last = addDays(localDate(range.end, schedule.timeZone), 1);
-  const intervals: Interval[] = [];
+  const days: { date: string; intervals: Interval[] }[] = [];
   for (let date = first; date <= last; date = addDays(date, 1)) {
     const overrides = overridesByDate.get(date);
     const minutes: { start: number; end: number }[] = overrides
@@ -179,14 +180,25 @@ export function workingIntervals(
       : schedule.rules
           .filter((rule) => rule.weekday === weekdayOf(date))
           .map((rule) => ({ start: rule.startMinute, end: rule.endMinute }));
-    for (const { start, end } of minutes) {
-      intervals.push({
+    const intervals = mergeIntervals(
+      minutes.map(({ start, end }) => ({
         start: zonedTime(date, start, schedule.timeZone),
         end: zonedTime(date, end, schedule.timeZone),
-      });
-    }
+      })),
+    );
+    if (intervals.length > 0) days.push({ date, intervals });
   }
-  return mergeIntervals(intervals);
+  return days;
+}
+
+/** All working intervals of `workingDays`, merged also across local midnight. */
+export function workingIntervals(
+  schedule: ScheduleInput,
+  range: Interval,
+): Interval[] {
+  return mergeIntervals(
+    workingDays(schedule, range).flatMap((day) => day.intervals),
+  );
 }
 
 function overlapsAny(candidate: Interval, busy: Interval[]): boolean {
@@ -206,8 +218,10 @@ export interface ComputeSlotsInput {
 }
 
 /**
- * Bookable slot starts (contract §5): candidates step from each working
- * interval's start by `slotInterval ?? duration` and must fit the interval;
+ * Bookable slot starts (contract §5): candidates step from the start of each
+ * schedule-local date's working intervals by `slotInterval ?? duration`, so a
+ * date's grid never depends on the requested range. A slot may run past local
+ * midnight when the next date's interval continues it seamlessly;
  * a slot is dropped when it (widened by its buffers) overlaps busy time,
  * starts before `now + minimum notice` or after `now + booking window`.
  * Only days with at least one slot appear in the result.
@@ -227,17 +241,34 @@ export function computeSlots(input: ComputeSlotsInput): SlotsResult {
   const after = eventType.bufferAfterMinutes * MINUTE;
   const busy = mergeIntervals(input.busy);
 
+  const days = workingDays(input.schedule, range);
+  const continuous = mergeIntervals(days.flatMap((day) => day.intervals));
   const slots: Record<string, string[]> = {};
-  for (const working of workingIntervals(input.schedule, range)) {
-    for (let s = working.start; s + duration <= working.end; s += step) {
-      if (s < range.start || s >= range.end) continue;
-      if (s < earliest || s > latest) continue;
-      if (overlapsAny({ start: s - before, end: s + duration + after }, busy)) {
-        continue;
+  for (const { intervals } of days) {
+    for (const working of intervals) {
+      const end =
+        continuous.find(
+          (c) => c.start <= working.start && working.start < c.end,
+        )?.end ?? working.end;
+      for (
+        let s = working.start;
+        s < working.end && s + duration <= end;
+        s += step
+      ) {
+        if (s < range.start || s >= range.end) continue;
+        if (s < earliest || s > latest) continue;
+        if (
+          overlapsAny({ start: s - before, end: s + duration + after }, busy)
+        ) {
+          continue;
+        }
+        const day = localDate(s, timeZone);
+        (slots[day] ??= []).push(new Date(s).toISOString());
       }
-      const day = localDate(s, timeZone);
-      (slots[day] ??= []).push(new Date(s).toISOString());
     }
+  }
+  for (const [day, list] of Object.entries(slots)) {
+    slots[day] = [...new Set(list)].sort();
   }
   return { timeZone, slots };
 }

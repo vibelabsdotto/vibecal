@@ -253,7 +253,7 @@ Ambiguities resolved while building v1. They are as binding as the sections abov
 ### Slots
 
 - Days without slots are omitted from `slots` (no empty arrays).
-- Touching or overlapping working intervals (also across local midnight) are merged before slots are generated, so a slot may span `12:00–13:00` + `13:00–17:00`.
+- Touching or overlapping working intervals of one schedule-local date are merged before slots are generated, so a slot may span `12:00–13:00` + `13:00–17:00`. Each date's slot grid starts at that date's own interval starts, so the slots of a date never depend on the requested `from`/`to`. A slot may still run past local midnight when the next date's interval continues seamlessly (`22:00–24:00` + `00:00–02:00`).
 - `timeZone` of `GET /slots` and `GET /public/.../slots` is optional and defaults to the user's (authenticated) or the host's (public) time zone. `POST /public/bookings` requires `timeZone` (the attendee's).
 - Slots require an active Google connection: otherwise `409 calendar_not_connected` (public: the host shows as unavailable).
 
