@@ -1,6 +1,7 @@
 import { cookies, headers } from "next/headers";
 import { cache } from "react";
 import { ApiError, apiRequest, type ApiRequestOptions } from "./api-core";
+import { clientIpHeaders } from "./client-ip";
 import { apiUrl } from "./env";
 import type { User } from "./types";
 
@@ -9,15 +10,13 @@ export { ApiError } from "./api-core";
 /**
  * Server-side API client for server components and route handlers. Calls the
  * API directly (`API_URL`) and forwards the session cookie, the visitor IP
- * (rate limits are per IP) and Accept-Language.
+ * (rate limits are per IP, `clientIpHeaders`) and Accept-Language.
  */
 export async function serverApi<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const [jar, incoming] = await Promise.all([cookies(), headers()]);
-  const forwarded: Record<string, string> = {};
+  const forwarded: Record<string, string> = clientIpHeaders(incoming);
   const cookie = jar.toString();
   if (cookie) forwarded.cookie = cookie;
-  const ip = incoming.get("x-forwarded-for") ?? incoming.get("x-real-ip");
-  if (ip) forwarded["x-forwarded-for"] = ip;
   const language = incoming.get("accept-language");
   if (language) forwarded["accept-language"] = language;
   return apiRequest<T>(apiUrl(), path, { ...options, headers: { ...forwarded, ...options.headers } });
