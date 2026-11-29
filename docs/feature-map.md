@@ -31,11 +31,12 @@ All dashboard routes redirect to `/sign-in` without a session. Every dashboard s
 | Feature | Where | Access | Acceptance |
 | --- | --- | --- | --- |
 | Sign up | `/sign-up`, `app/(auth)/sign-up/page.tsx`, `components/auth-forms.tsx`; Better Auth `POST /api/auth/sign-up/email`, hooks in `apps/api/src/auth/auth.ts` | open | New user lands on `/bookings`; `vibecal me --json` shows `username` derived from the email local part and `timeZone` from the browser; `/availability` lists "Working hours" (Mon–Fri 09:00–17:00, Default) and `/event-types` lists "30 Minute Meeting" `/<username>/30min` |
-| Sign-up closed | same | open | With `AUTH_DISABLE_SIGNUP=true` and at least one user, sign-up fails with "Sign-up is disabled on this instance"; on an empty DB it still succeeds |
+| Sign-up closed | same, `/sign-up` closed state; setting in `/admin` | open | With registration closed (Admin switch off, or `AUTH_DISABLE_SIGNUP=true` while never saved) and at least one user, `/sign-up` says "Sign-up closed", `/sign-in` has no sign-up link and `POST /api/auth/sign-up/email` answers 403 `SIGNUP_DISABLED`; on an empty DB sign-up still succeeds and the first user is admin |
+| Continue with Google | `/sign-in`, `/sign-up` (`GoogleSignIn` in `auth-forms.tsx`); Better Auth `/api/auth/sign-in/social`, `/api/auth/callback/google` | open | Button only when `GET /api/v1/public/instance` says `googleSignIn: true`; consent screen asks only for name/email; an existing user with the same email lands on `/bookings` in their account (linked); an unknown email while registration is closed lands on `/sign-in?error=SIGNUP_DISABLED` with "No account for this Google email. Ask an admin to create one." Needs `${WEB_URL}/api/auth/callback/google` registered in Google Cloud (else `redirect_uri_mismatch`) |
 | Sign in / sign out | `/sign-in`, user menu `components/nav-user.tsx` | open / session | Wrong password shows an error; correct one lands on `/bookings`; sign out returns to `/sign-in` |
 | Root redirect | `/`, `app/page.tsx` | any | With session → `/bookings`, without → `/sign-in` |
-| App shell | `app/(app)/layout.tsx`, `components/app-sidebar.tsx`, `components/bottom-nav.tsx`, `components/theme-toggle.tsx` | session | Sidebar shows Bookings, Event types, Availability, Settings; at 375 px a bottom nav replaces it; theme toggle switches light/dark |
-| Onboarding banner | `components/dashboard/onboarding-banner.tsx` on `/bookings` and `/event-types` | session | Shown ("Connect your Google Calendar … Connect now") while `/me.googleConnected` is false, gone after connecting |
+| App shell | `app/(app)/layout.tsx`, `components/app-sidebar.tsx`, `components/bottom-nav.tsx`, `components/app-nav.ts`, `components/theme-toggle.tsx` | session | Sidebar shows Bookings, Event types, Availability, Settings (plus Admin for admins); at 375 px a bottom nav replaces it; theme toggle switches light/dark |
+| Onboarding banner | `components/dashboard/onboarding-banner.tsx` on `/bookings` and `/event-types` | session | Shown ("Connect your Google Calendar … Connect in Settings") while `/me.googleConnected` is false, also right after a Google sign-in; gone after connecting |
 
 ## Web: dashboard
 
@@ -50,6 +51,8 @@ All dashboard routes redirect to `/sign-in` without a session. Every dashboard s
 | Weekly hours editor | `/availability/[id]`, `schedule-editor.tsx`, `weekly-editor.tsx`, `day-intervals.tsx` | `PUT /v1/schedules/:id` | Toggle a day off, add a second interval, "Copy times to…" other days, change time zone, save → reload keeps it; overlapping intervals are rejected with a field error; booker slots follow the new hours |
 | Date overrides | `date-overrides.tsx` | `PUT /v1/schedules/:id` | "Add an override" → pick dates → "Unavailable on these days" or custom hours → listed under Date overrides; the booker shows no slots (or only those hours) on those dates |
 | Profile settings | `/settings`, `components/dashboard/settings/profile-card.tsx` | `PATCH /v1/me` | Name, username (public URL preview), time zone, language, 12/24 h, week start save and survive reload; a taken username shows "This username is already taken."; language switch changes the dashboard language |
+| Sign-in methods | `/settings#sign-in`, `sign-in-card.tsx` | `GET /v1/me/sign-in-methods`, `DELETE /v1/me/sign-in-methods/google`, Better Auth `/api/auth/link-social` | Shows Password set / not set and Google "Linked to <email>" or "Link Google"; linking returns to `/settings?signin=linked` with a toast (another email → error toast); Unlink only appears with a password and is refused by the API (409) without one |
+| Admin | `/admin`, `app/(app)/admin/page.tsx`, `components/dashboard/admin/admin-view.tsx` | `GET/POST /v1/admin/users`, `PATCH/DELETE /v1/admin/users/:id`, `GET/PATCH /v1/admin/settings` | Admins only (others get the 404 page; non-admin API calls 403 `forbidden`). Table at ≥768 px, cards at 375 px with name, email, username, role select, sign-in badges, calendar, upcoming bookings, created; "Create user" with name, email, role, optional password creates the account with `30min` and working hours even while registration is closed; demoting the last admin shows the conflict error; delete asks for confirmation and removes the account; the "Allow public registration" switch persists after reload and controls `/sign-up` |
 | Google Calendar card | `google-card.tsx` | `GET/PATCH/DELETE /v1/google`, `POST /v1/google/connect`, `POST /v1/google/sync-calendars` | Not connected: "Connect with Google" → (fake) back on `/settings?google=connected` with a success toast, "Connected as fake@example.com"; target calendar select offers only owner/writer calendars; conflict checkboxes persist; Disconnect removes the connection and the onboarding banner returns; an `invalid` connection shows Reconnect |
 | Google connect errors | `/settings?google=error&reason=<code>` | `GET /api/v1/google/callback` | Opening the callback with a bad state (`/api/v1/google/callback?state=x&code=y`) redirects to `?google=error&reason=invalid_state` and shows the error toast with the reason |
 | API tokens | `tokens-card.tsx` | `GET/POST/DELETE /v1/tokens` | Create shows the `vcal_…` token once with copy; the list shows name, prefix, created, last used (never the token); revoke removes it and the CLI gets `401` with it |
@@ -76,15 +79,16 @@ Same contract as web and CLI ([`CONTRACT.md`](CONTRACT.md) §7, decisions in §1
 
 | Area | Controller | Access |
 | --- | --- | --- |
-| Profile | `users/users.controller.ts` (`/me`) | session or token |
+| Profile | `users/users.controller.ts` (`/me`, `/me/sign-in-methods`) | session or token |
+| Admin | `admin/admin.controller.ts` (`/admin/users`, `/admin/settings`) | session or token of an admin, else 403 |
 | Event types | `event-types/event-types.controller.ts` | session or token |
 | Schedules | `schedules/schedules.controller.ts` | session or token |
 | Slots | `availability/availability.controller.ts` (`/slots`) | session or token |
 | Bookings (host) | `bookings/bookings.controller.ts` | session or token |
 | Google | `google/google.controller.ts` (`/google`, `/google/callback` public but needs the session of the state's user) | session or token |
 | API tokens | `tokens/tokens.controller.ts` | session or token |
-| Public booking API | `public/public.controller.ts` (`/public/...`) | open, rate-limited per IP |
-| Auth | Better Auth at `/api/auth/*`, `auth/auth.ts` | open |
+| Public booking API | `public/public.controller.ts` (`/public/...`, incl. `/public/instance`) | open, rate-limited per IP |
+| Auth | Better Auth at `/api/auth/*` (email + password, Google), `auth/auth.ts`, sign-up gate and first-admin hooks | open |
 | Health | `health.controller.ts` (`/api/health`) | open, not rate-limited |
 
 ## CLI (`apps/cli`, command `vibecal`)
@@ -104,6 +108,7 @@ Run as `node apps/cli/bin/vibecal.js …` with `VIBECAL_INSTANCE=http://localhos
 | Bookings: `bookings list/get/create/reschedule/cancel` | `80-bookings.mjs`, `lib/time.mjs` | `bookings create --event 30min --start <slot> --name Test --email test@example.com` appears in `/bookings` with a fake Meet link; `reschedule <uid> --start <other slot>` moves it (reschedule count 1); `cancel <uid> --reason x --yes` moves it to Cancelled |
 | Google: `google status/connect/calendars/set/sync/disconnect` | `90-google.mjs` | `google connect` prints the URL (fake: the callback URL; open it in a browser signed in as the same user); `google set --conflicts none` and `google calendars` match the Settings card; `disconnect --yes --json` → `{"disconnected":true}` |
 | Tokens: `tokens list/create/revoke` | `95-tokens.mjs` | `tokens create --name ci` prints the token once; `tokens revoke <id> --yes --json` → `{"revoked":true,"id":…}` and the token stops working |
+| Admin: `admin users list/create/update/delete`, `admin settings get/set` | `97-admin.mjs`, `lib/token-input.mjs` | With an admin token `admin users list --json` matches `/admin`; `admin users create --name X --email x@example.com` appears there; `admin settings set --signup closed` flips the switch; with a non-admin token every admin command exits 1 `forbidden`; `admin users delete <email>` without TTY and `--yes` exits 2 before any request |
 
 `npm run check --workspace apps/cli` runs the CLI tests against an in-memory fake API (`apps/cli/test/fake-api.mjs`); it also fails when a command is missing from `apps/cli/README.md` or `llms.txt`.
 

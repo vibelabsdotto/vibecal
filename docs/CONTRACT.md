@@ -214,7 +214,7 @@ Pages:
 
 - `/sign-in`, `/sign-up` (name, email, password, time zone auto-detected from the browser). Both read `GET /v1/public/instance`: "Continue with Google" only when `googleSignIn`; while sign-up is closed `/sign-up` explains that and `/sign-in` hides its sign-up link. `/sign-in?error=SIGNUP_DISABLED` says there is no account for this Google email and to ask an admin; other `error` values show a generic Google sign-in error.
 - `/` → `/bookings` when signed in, else `/sign-in`.
-- App shell (sidebar: Bookings, Event types, Availability, Settings, and Admin for admins; user menu; mobile bottom nav, Admin reachable via "More"):
+- App shell (sidebar: Bookings, Event types, Availability, Settings, and Admin for admins; user menu; mobile bottom nav with the same entries plus "More"):
   - `/bookings` tabs Upcoming / Past / Cancelled. Rows grouped by day: time range, title, attendee, Meet link, cancel (dialog with reason).
   - `/event-types` list (title, duration, slug URL with copy button, hidden toggle), create dialog; `/event-types/[id]` editor (title, slug, description, duration, schedule, advanced: interval, buffers, minimum notice, booking window, hidden), delete.
   - `/availability` schedules list; `/availability/[id]` weekly editor (per weekday toggle + intervals, add/remove interval, copy to other days), time zone select, date overrides (calendar picker → unavailable or custom hours), set as default.

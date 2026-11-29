@@ -12,11 +12,11 @@ VibeCal is an independent VibeLabs rewrite derived from [Cal.diy](https://github
 
 ## What it is, and what it is not
 
-VibeCal does one thing: one host, Google Calendar, Google Meet.
+VibeCal does one thing: hosts with Google Calendar and Google Meet.
 
 - **Only Google.** Google Calendar is the only calendar and Google Meet the only video provider. Without a connected Google account nobody can book you.
 - **No email from VibeCal.** VibeCal has no mail server or mail provider. Google Calendar sends the invitation, the update on reschedule and the cancellation (`sendUpdates=all`).
-- **Not included:** teams, round robin, workflows, webhooks, payments, custom booking questions, SMS, embed SDK, routing forms, organizations, SSO, other calendars or video apps.
+- **Not included:** teams, round robin, workflows, webhooks, payments, custom booking questions, SMS, embed SDK, routing forms, organizations, SSO beyond Google sign-in, other calendars or video apps.
 
 ## Features
 
@@ -25,7 +25,9 @@ VibeCal does one thing: one host, Google Calendar, Google Meet.
 - **Availability:** several schedules with weekly hours (several intervals per day, "copy times to…"), a time zone per schedule and date overrides for days off or different hours.
 - **Event types:** duration, slot interval, buffers before and after, minimum notice, booking window, own schedule or the default one.
 - **Conflict checking:** Google free/busy across the calendars you choose plus your own VibeCal bookings. If Google cannot be reached, VibeCal shows no slots instead of risking a double booking.
-- **Dashboard:** upcoming, past and cancelled bookings; event types; availability; settings for profile, Google Calendar (target calendar, conflict calendars, reconnect, disconnect) and API tokens.
+- **Dashboard:** upcoming, past and cancelled bookings; event types; availability; settings for profile, sign-in methods, Google Calendar (target calendar, conflict calendars, reconnect, disconnect) and API tokens.
+- **Sign-in:** email and password, and "Continue with Google" with the same OAuth client as the calendar (an existing account with the same email is linked automatically). Google sign-in does not connect the calendar.
+- **Admins and registration:** the first account becomes admin. Admins manage accounts under `/admin` (create, also without a password for Google sign-in; change roles; delete) and switch public registration on or off.
 - **German and English** in the dashboard (per user) and on public pages (`?lang=`, then `Accept-Language`, then the host's language). Light and dark mode.
 - **Agent CLI:** `vibecal` covers everything above with `--json`, stable exit codes and a machine-readable command spec, plus an [agent skill](skills/vibecal/SKILL.md).
 - **Self-hosted:** SQLite on one volume, migrations on start, Google tokens encrypted at rest (AES-256-GCM), API tokens stored as SHA-256 hashes, public pages can be embedded in an iframe.
@@ -48,7 +50,7 @@ chmod 600 .env
 docker compose -f docker-compose.yaml -f docker-compose.standalone.yaml up -d --build   # publishes port 3000
 ```
 
-Open `https://cal.example.com/sign-up` and create your account. While the instance has no users, sign-up is always open; after that the compose default `AUTH_DISABLE_SIGNUP=true` closes it. Then connect Google Calendar under **Settings**.
+Open `https://cal.example.com/sign-up` and create your account (email and password, or Google). The first account becomes admin. While the instance has no users, sign-up is always open; after that the compose default `AUTH_DISABLE_SIGNUP=true` keeps it closed until you open it under **Admin**. Then connect Google Calendar under **Settings**.
 
 Read [docs/self-hosting.md](docs/self-hosting.md) before you go live: Google Cloud setup, every environment variable, Coolify, backups and upgrades.
 

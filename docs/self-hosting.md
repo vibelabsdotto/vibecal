@@ -21,7 +21,7 @@ browser / CLI / Google ──HTTPS──▶ reverse proxy ──▶ web :3000 �
 
 ## Google Cloud setup
 
-VibeCal needs a Google OAuth client so each host can connect their Google Calendar. One OAuth client serves all users of an instance. Below, `${WEB_URL}` is your public origin, for example `https://cal.example.com`, with no trailing slash.
+VibeCal needs a Google OAuth client so each host can connect their Google Calendar. The same client also powers "Continue with Google" on the sign-in page (scopes `openid email profile` only). One OAuth client serves all users of an instance. Below, `${WEB_URL}` is your public origin, for example `https://cal.example.com`, with no trailing slash.
 
 1. **Create a project.** In the [Google Cloud console](https://console.cloud.google.com/), create a new project, for example `vibecal`.
 2. **Enable the Google Calendar API.** *APIs & Services → Library → Google Calendar API → Enable.*
@@ -39,9 +39,11 @@ VibeCal needs a Google OAuth client so each host can connect their Google Calend
    - An app in production that Google has **not verified** works, but users see an "unverified app" warning on the consent screen and the app is capped at **100 users**. That is fine for a personal or small team instance. `calendar.events` and `calendar.readonly` are sensitive scopes; to remove the warning, submit the app for verification.
 7. **Create the OAuth client.** *Google Auth Platform → Clients → Create client*, application type **Web application**:
    - Authorized JavaScript origins: `${WEB_URL}`
-   - Authorized redirect URIs: `${WEB_URL}/api/v1/google/callback`
+   - Authorized redirect URIs: `${WEB_URL}/api/v1/google/callback` (calendar connection) and `${WEB_URL}/api/auth/callback/google` (Google sign-in)
 
-   Copy the client ID and client secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. For local development with real Google, create a second client with `http://localhost:3040` and `http://localhost:3040/api/v1/google/callback`.
+   Copy the client ID and client secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. For local development with real Google, create a second client (or add to the same one) with `http://localhost:3040`, `http://localhost:3040/api/v1/google/callback` and `http://localhost:3040/api/auth/callback/google`. A missing sign-in redirect URI shows up as `redirect_uri_mismatch` on Google's page.
+
+Google sign-in is offered automatically when both values are set. It only identifies the person; it never connects the calendar, which stays the separate step under **Settings → Google Calendar**. A Google sign-in whose verified email equals an existing account's email signs into that account and links Google to it.
 
 VibeCal asks for offline access with `prompt=consent`, so Google issues a refresh token on every connect. Tokens are stored encrypted with `ENCRYPTION_KEY`.
 
@@ -57,7 +59,7 @@ VibeCal asks for offline access with `prompt=consent`, so Google issues a refres
 | `BETTER_AUTH_SECRET` | yes | Session signing secret, at least 32 characters (`openssl rand -base64 32`). Also the key from which the OAuth `state` signature key is derived. Changing it signs everyone out. |
 | `ENCRYPTION_KEY` | yes | 32 bytes, base64 (`openssl rand -base64 32`). Encrypts stored Google tokens (AES-256-GCM). Changing it makes stored tokens unreadable; affected connections turn `invalid` and hosts must reconnect. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | set both or neither | The Web OAuth client. Without them the API starts, but connecting Google answers `503 calendar_unavailable` ("Google OAuth is not configured"), so nobody can be booked. |
-| `AUTH_DISABLE_SIGNUP` | no (compose default `true`) | `true` closes sign-up once the first user exists. The first sign-up always works on an empty instance. `false` keeps sign-up open for everyone. |
+| `AUTH_DISABLE_SIGNUP` | no (compose default `true`) | Initial value of the admin switch **Admin → Allow public registration** while it has never been saved: `true` = closed once the first user exists, `false` = open. The first sign-up always works on an empty instance. Once an admin uses the switch, the stored value wins and this variable is ignored. |
 | `BETTER_AUTH_URL` | no (defaults to `WEB_URL`) | Better Auth base URL. Must equal `WEB_URL` (the API refuses to start otherwise); auth is served through the web origin. |
 | `CLIENT_IP_HEADER` | no (recommended behind Cloudflare) | Request header that carries the visitor IP for all rate limits, e.g. `cf-connecting-ip`. Set the same value on `web`. See [Client IP and rate limits](#client-ip-and-rate-limits). |
 | `BOOKING_LIMIT_PER_ATTENDEE` | no (default `3`) | Accepted future bookings one attendee email may hold per host. More → `429 booking_limit`. |
@@ -94,8 +96,8 @@ curl -s https://cal.example.com/api/health    # {"ok":true,"db":true}
 
 `docker-compose.yaml` only exposes port 3000 inside the Compose network, which is what platforms with their own proxy network (Coolify, Traefik) need. `docker-compose.standalone.yaml` additionally publishes it on the host (`VIBECAL_PORT`, default 3000) for a reverse proxy such as Caddy or nginx on the same machine; bind it to `127.0.0.1` there if the proxy is local.
 
-1. Open `${WEB_URL}/sign-up` and create your account (name, email, password; the time zone comes from the browser). While the instance has **zero users**, sign-up always works.
-2. Keep `AUTH_DISABLE_SIGNUP=true` (the compose default) so nobody else can register afterwards. Set it to `false` only if you want to host several users.
+1. Open `${WEB_URL}/sign-up` and create your account (name, email, password, or **Continue with Google**; the time zone comes from the browser for email sign-up). While the instance has **zero users**, sign-up always works. The **first account becomes admin**.
+2. Registration: with `AUTH_DISABLE_SIGNUP=true` (the compose default) nobody else can register afterwards, neither with email nor with Google. As admin you open or close it under **Admin → Allow public registration**, and you create accounts there yourself (with a password, or without one for people who sign in with Google using that email). At least one admin always remains.
 3. The new account already has a default schedule "Working hours" (Mon–Fri 09:00–17:00) and an event type `30min`. Your username comes from the email address; change it under **Settings → Profile**.
 4. **Settings → Google Calendar → Connect with Google.** After consent you land on `/settings?google=connected`. On failure the URL carries `?google=error&reason=<code>`; the codes are listed in [CONTRACT.md §13](CONTRACT.md#13-decisions-made-during-implementation).
 5. Choose the target calendar for new events and the calendars that block slots, then share `${WEB_URL}/<username>`.
@@ -129,7 +131,7 @@ VibeCal deploys on Coolify as one resource:
 - Behind Cloudflare, set `CLIENT_IP_HEADER=cf-connecting-ip` and allow only Cloudflare's IP ranges to the server's ports 80/443 (see [Client IP and rate limits](#client-ip-and-rate-limits)).
 - Set the environment variables in Coolify. `WEB_URL` and every `NEXT_PUBLIC_*` value are **build arguments** of the web image (and `API_URL` is fixed in the compose file at build time), so they must be available at build time: mark them as build variables, and redeploy with a rebuild after changing them.
 - The `vibecal-data` volume is persistent across deploys. Keep a single replica.
-- Add `${WEB_URL}/api/v1/google/callback` as redirect URI in the Google OAuth client for the Coolify domain.
+- Add `${WEB_URL}/api/v1/google/callback` and `${WEB_URL}/api/auth/callback/google` as redirect URIs in the Google OAuth client for the Coolify domain.
 
 ## Backups
 
@@ -155,5 +157,7 @@ To restore: `docker compose stop`, replace `vibecal.sqlite` in the volume with t
 git pull
 docker compose up -d --build
 ```
+
+Upgrading an instance from before roles existed makes the earliest-created account admin (migration `0002_admin_roles`); registration keeps following `AUTH_DISABLE_SIGNUP` until an admin changes it.
 
 Database migrations live in `apps/api/drizzle/` and are applied automatically when the API starts, before it accepts requests; applied migrations are tracked in the `__vibecal_migrations` table. Take a backup before upgrading. Rolling back to an older image after a migration is not supported; restore the backup instead.
