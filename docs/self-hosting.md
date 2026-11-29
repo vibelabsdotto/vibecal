@@ -158,6 +158,6 @@ git pull
 docker compose up -d --build
 ```
 
-Upgrading an instance from before roles existed makes the earliest-created account admin (migration `0002_admin_roles`); registration keeps following `AUTH_DISABLE_SIGNUP` until an admin changes it.
+Upgrading an instance from before roles existed makes the earliest-created account admin (migration `0002_admin_roles`, re-checked on every start whenever no admin exists); registration keeps following `AUTH_DISABLE_SIGNUP` until an admin changes it.
 
 Database migrations live in `apps/api/drizzle/` and are applied automatically when the API starts, before it accepts requests; applied migrations are tracked in the `__vibecal_migrations` table. Take a backup before upgrading. Rolling back to an older image after a migration is not supported; restore the backup instead.

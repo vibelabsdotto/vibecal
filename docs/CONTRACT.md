@@ -59,7 +59,7 @@ drizzle + better-sqlite3. File `DATABASE_PATH` (prod `/data/vibecal.sqlite`, loc
 
 `user` additional fields: `role` TEXT NOT NULL DEFAULT `'user'` (`admin|user`), `username` TEXT UNIQUE NOT NULL, `time_zone` TEXT NOT NULL DEFAULT `'Europe/Berlin'` (IANA), `locale` TEXT NOT NULL DEFAULT `'de'` (`de|en`), `time_format` INTEGER NOT NULL DEFAULT `24` (`12|24`), `week_start` INTEGER NOT NULL DEFAULT `1` (0=Sunday, 1=Monday).
 
-Migration `0002_admin_roles` adds `role` and, on a database that has users but no admin, makes the earliest-created user (`created_at`, then `id`) `admin`.
+Migration `0002_admin_roles` adds `role` and, on a database that has users but no admin, makes the earliest-created user (`created_at`, then `id`) `admin`. The same promotion runs on every API start after the migrations, so an instance with users always has an admin.
 
 ### `instance_settings`
 

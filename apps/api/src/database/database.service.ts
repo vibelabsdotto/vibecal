@@ -83,4 +83,20 @@ export function runMigrations(sqlite: Database.Database): void {
   for (const file of files) {
     if (!applied.get(file)) apply(file);
   }
+  ensureAdmin(sqlite);
+}
+
+/**
+ * Invariant of contract §3: an instance with users has an admin. Databases
+ * from before roles (or that lost every admin outside the API) get their
+ * earliest-created user promoted on start.
+ */
+export function ensureAdmin(sqlite: Database.Database): void {
+  sqlite
+    .prepare(
+      `update user set role = 'admin'
+       where id = (select id from user order by created_at, id limit 1)
+         and not exists (select 1 from user where role = 'admin')`,
+    )
+    .run();
 }

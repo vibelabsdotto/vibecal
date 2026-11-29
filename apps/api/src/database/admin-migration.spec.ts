@@ -41,7 +41,7 @@ function legacyDatabase(users: { id: string; createdAt: string }[]) {
 const roles = (sqlite: Database.Database) =>
   sqlite.prepare('select id, role from user order by id').all();
 
-describe('migration 0002_admin_roles', () => {
+describe('admin promotion (migration 0002_admin_roles and start-up invariant)', () => {
   it('makes the earliest-created user admin on a database without admins', () => {
     const sqlite = legacyDatabase([
       { id: 'later', createdAt: '2026-11-20T10:00:00.000Z' },
@@ -57,6 +57,26 @@ describe('migration 0002_admin_roles', () => {
     expect(
       sqlite.prepare('select count(*) as n from instance_settings').get(),
     ).toEqual({ n: 0 });
+    sqlite.close();
+  });
+
+  it('promotes on start even when 0002 was recorded without its update', () => {
+    const sqlite = legacyDatabase([
+      { id: 'owner', createdAt: '2026-11-01T08:00:00.000Z' },
+      { id: 'later', createdAt: '2026-11-20T10:00:00.000Z' },
+    ]);
+    sqlite.exec("ALTER TABLE `user` ADD `role` text DEFAULT 'user' NOT NULL");
+    sqlite.exec(
+      'CREATE TABLE `instance_settings` (`id` integer PRIMARY KEY NOT NULL, `signup_open` integer NOT NULL, `updated_at` text NOT NULL)',
+    );
+    sqlite
+      .prepare('insert into __vibecal_migrations values (?, ?)')
+      .run('0002_admin_roles.sql', new Date().toISOString());
+    runMigrations(sqlite);
+    expect(roles(sqlite)).toEqual([
+      { id: 'later', role: 'user' },
+      { id: 'owner', role: 'admin' },
+    ]);
     sqlite.close();
   });
 
