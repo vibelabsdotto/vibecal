@@ -1,0 +1,21 @@
+{
+  "name": "vibecal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "VibeCal CLI, plain ESM with no runtime dependencies.",
+  "license": "MIT",
+  "bin": {
+    "vibecal": "bin/vibecal.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs && node --test test/",
+    "typecheck": "node scripts/check.mjs",
+    "lint": "node scripts/check.mjs",
+    "test": "node --test test/",
+    "build": "node scripts/check.mjs"
+  }
+}
