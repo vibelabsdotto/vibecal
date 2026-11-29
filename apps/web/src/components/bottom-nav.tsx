@@ -7,15 +7,17 @@ import { appNavigation, isActivePath } from "@/components/app-nav";
 import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
 import { useI18n } from "@/i18n/client";
+import type { Role } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export function BottomNav() {
+export function BottomNav({ role }: { role: Role }) {
   const pathname = usePathname();
   const { t } = useI18n();
   const { openMobile, toggleSidebar } = useSidebar();
+  const items = appNavigation(t, role);
   return (
-    <nav className="grid shrink-0 grid-cols-5 border-t bg-background px-1 pb-[env(safe-area-inset-bottom)] md:hidden" aria-label={t.dashboard.nav.main}>
-      {appNavigation(t).map((item) => {
+    <nav className={cn("grid shrink-0 border-t bg-background px-1 pb-[env(safe-area-inset-bottom)] md:hidden", items.length > 4 ? "grid-cols-6" : "grid-cols-5")} aria-label={t.dashboard.nav.main}>
+      {items.map((item) => {
         const active = isActivePath(pathname, item.href);
         return (
           <Link

@@ -52,7 +52,7 @@ export function AppSidebar({ user, ...props }: ComponentProps<typeof Sidebar> & 
           <SidebarGroupContent>
             <nav aria-label={t.dashboard.nav.main}>
               <SidebarMenu>
-                {appNavigation(t).map((item) => {
+                {appNavigation(t, user.role).map((item) => {
                   const active = isActivePath(pathname, item.href);
                   return (
                     <SidebarMenuItem key={item.href}>

@@ -30,6 +30,7 @@ const appPaths = [
   "/availability",
   "/availability/abc",
   "/settings",
+  "/admin",
   "/api/health",
   "/api/v1/me",
   "/_next/static/chunk.js",

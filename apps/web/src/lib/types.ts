@@ -2,11 +2,14 @@
 
 export type Locale = "de" | "en";
 
+export type Role = "admin" | "user";
+
 export type User = {
   id: string;
   name: string;
   email: string;
   username: string;
+  role: Role;
   timeZone: string;
   locale: Locale;
   timeFormat: 12 | 24;
@@ -81,6 +84,29 @@ export type GoogleStatus = {
   calendars: { id: string; summary: string; primary: boolean; accessRole: string; checkConflicts: boolean }[];
 };
 
+export type SignInMethods = {
+  password: boolean;
+  google: { available: boolean; linked: boolean; email: string | null };
+};
+
+export type AdminUser = {
+  id: string;
+  name: string;
+  email: string;
+  username: string;
+  role: Role;
+  createdAt: string;
+  hasPassword: boolean;
+  googleSignInLinked: boolean;
+  calendarConnected: boolean;
+  upcomingBookings: number;
+};
+
+export type InstanceSettings = { signupOpen: boolean };
+
+/** `GET /v1/public/instance`: what the sign-in and sign-up pages offer. */
+export type PublicInstance = { googleSignIn: boolean; signupOpen: boolean };
+
 export type ApiToken = {
   id: string;
   name: string;
@@ -128,6 +154,7 @@ export type PublicBooking = {
 export type ApiErrorCode =
   | "bad_request"
   | "unauthorized"
+  | "forbidden"
   | "not_found"
   | "conflict"
   | "slot_unavailable"

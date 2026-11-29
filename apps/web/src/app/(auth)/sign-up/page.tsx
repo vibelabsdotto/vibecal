@@ -5,13 +5,15 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getDictionary } from "@/i18n";
 import { getRequestLocale } from "@/i18n/server";
+import { getPublicInstance } from "@/lib/instance";
 
 export async function generateMetadata(): Promise<Metadata> {
   return { title: getDictionary(await getRequestLocale()).common.auth.signUp };
 }
 
 export default async function Page() {
-  const t = getDictionary(await getRequestLocale());
+  const [locale, instance] = await Promise.all([getRequestLocale(), getPublicInstance()]);
+  const t = getDictionary(locale);
   return (
     <Suspense
       fallback={
@@ -27,7 +29,7 @@ export default async function Page() {
         </Card>
       }
     >
-      <SignUpForm />
+      <SignUpForm instance={instance} />
     </Suspense>
   );
 }

@@ -26,7 +26,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <div id="main-content" tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-auto outline-none">
             {children}
           </div>
-          <BottomNav />
+          <BottomNav role={user.role} />
         </SidebarInset>
       </SidebarProvider>
       </Toaster>
