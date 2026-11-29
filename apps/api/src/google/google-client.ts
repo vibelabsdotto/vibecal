@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Interval } from '../availability/slots';
 
 /** OAuth scopes of contract §6. */
@@ -32,14 +33,39 @@ export interface GoogleCalendarEntry {
   accessRole: string;
 }
 
+/**
+ * Access to Google for one operation. `refresh` (when given) is called once
+ * per request after a 401, and only that request is repeated. No request
+ * starts after `deadline` (epoch ms), and none runs past it.
+ */
+export interface GoogleAuth {
+  token(): Promise<string>;
+  refresh?(): Promise<string>;
+  deadline?: number;
+}
+
+/** A plain access token or a refreshable `GoogleAuth`. */
+export type GoogleCredential = string | GoogleAuth;
+
+/**
+ * Deterministic Google event id for an idempotency key (booking uid, or
+ * `${uid}-r${n}` for a recreated event). Google requires base32hex
+ * `[a-v0-9]{5,1024}`; hex digits plus the `vc` prefix satisfy that.
+ */
+export function googleEventId(key: string): string {
+  return `vc${createHash('sha256').update(key).digest('hex')}`;
+}
+
 export interface GoogleEventInput {
+  /** Event id chosen by VibeCal (`googleEventId(requestId)`), so a retried insert cannot duplicate. */
+  id: string;
   summary: string;
   description: string;
   start: Date;
   end: Date;
   timeZone: string;
   attendee: { email: string; name: string };
-  /** Idempotency key of the Meet create request (the booking uid). */
+  /** Idempotency key of the Meet create request; unique per created event. */
   requestId: string;
 }
 
@@ -86,26 +112,33 @@ export abstract class GoogleClient {
     redirectUri: string,
   ): Promise<GoogleTokens>;
   abstract refreshAccessToken(refreshToken: string): Promise<GoogleTokens>;
-  abstract getUserEmail(accessToken: string): Promise<string>;
-  abstract listCalendars(accessToken: string): Promise<GoogleCalendarEntry[]>;
+  abstract getUserEmail(auth: GoogleCredential): Promise<string>;
+  abstract listCalendars(
+    auth: GoogleCredential,
+  ): Promise<GoogleCalendarEntry[]>;
   abstract freeBusy(
-    accessToken: string,
+    auth: GoogleCredential,
     input: { timeMin: Date; timeMax: Date; calendarIds: string[] },
   ): Promise<Interval[]>;
+  /**
+   * Inserts the event with `input.id`. A 409 (an earlier attempt already
+   * created it) is reconciled by reading the existing event. The Meet link
+   * may be null when the conference is still pending or polling failed.
+   */
   abstract insertEvent(
-    accessToken: string,
+    auth: GoogleCredential,
     calendarId: string,
     input: GoogleEventInput,
   ): Promise<CreatedGoogleEvent>;
   abstract patchEventTimes(
-    accessToken: string,
+    auth: GoogleCredential,
     calendarId: string,
     eventId: string,
     times: GoogleEventTimes,
   ): Promise<void>;
   /** Resolves when the event is gone; 404/410 count as already deleted. */
   abstract deleteEvent(
-    accessToken: string,
+    auth: GoogleCredential,
     calendarId: string,
     eventId: string,
   ): Promise<void>;
@@ -122,6 +155,8 @@ export interface HttpGoogleClientOptions {
   clientSecret: string | null;
   fetch?: FetchLike;
   sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  /** Per-request timeout, default 8 s. */
   timeoutMs?: number;
 }
 
@@ -134,13 +169,24 @@ interface GoogleEventResource {
   };
 }
 
-const PENDING_POLLS = 3;
+interface RequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+const PENDING_POLLS = 2;
 const PENDING_DELAY_MS = 500;
+/** A poll only starts when at least this much of the deadline is left after the delay. */
+const MIN_POLL_BUDGET_MS = 1_000;
+/** The insert POST is sent at most twice (network failure or 5xx). */
+const INSERT_ATTEMPTS = 2;
 
 /** Plain `fetch` client against Google REST, no googleapis dependency. */
 export class HttpGoogleClient extends GoogleClient {
   private readonly fetch: FetchLike;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly now: () => number;
   private readonly timeoutMs: number;
 
   constructor(private readonly options: HttpGoogleClientOptions) {
@@ -149,7 +195,8 @@ export class HttpGoogleClient extends GoogleClient {
     this.sleep =
       options.sleep ??
       ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-    this.timeoutMs = options.timeoutMs ?? 10_000;
+    this.now = options.now ?? (() => Date.now());
+    this.timeoutMs = options.timeoutMs ?? 8_000;
   }
 
   buildAuthUrl({
@@ -193,15 +240,17 @@ export class HttpGoogleClient extends GoogleClient {
     });
   }
 
-  async getUserEmail(accessToken: string): Promise<string> {
-    const body = await this.json<{ email?: string }>(GOOGLE_USERINFO_URL, {
-      headers: bearer(accessToken),
-    });
+  async getUserEmail(auth: GoogleCredential): Promise<string> {
+    const body = await this.json<{ email?: string }>(
+      GOOGLE_USERINFO_URL,
+      {},
+      auth,
+    );
     if (!body.email) throw new GoogleApiError(502, 'no_email');
     return body.email.toLowerCase();
   }
 
-  async listCalendars(accessToken: string): Promise<GoogleCalendarEntry[]> {
+  async listCalendars(auth: GoogleCredential): Promise<GoogleCalendarEntry[]> {
     const calendars: GoogleCalendarEntry[] = [];
     let pageToken: string | undefined;
     do {
@@ -216,9 +265,11 @@ export class HttpGoogleClient extends GoogleClient {
           accessRole?: string;
         }[];
         nextPageToken?: string;
-      }>(`${GOOGLE_CALENDAR_API}/users/me/calendarList?${params.toString()}`, {
-        headers: bearer(accessToken),
-      });
+      }>(
+        `${GOOGLE_CALENDAR_API}/users/me/calendarList?${params.toString()}`,
+        {},
+        auth,
+      );
       for (const item of page.items ?? []) {
         calendars.push({
           id: item.id,
@@ -233,7 +284,7 @@ export class HttpGoogleClient extends GoogleClient {
   }
 
   async freeBusy(
-    accessToken: string,
+    auth: GoogleCredential,
     input: { timeMin: Date; timeMax: Date; calendarIds: string[] },
   ): Promise<Interval[]> {
     if (input.calendarIds.length === 0) return [];
@@ -245,15 +296,19 @@ export class HttpGoogleClient extends GoogleClient {
           errors?: { reason?: string }[];
         }
       >;
-    }>(`${GOOGLE_CALENDAR_API}/freeBusy`, {
-      method: 'POST',
-      headers: { ...bearer(accessToken), 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        timeMin: input.timeMin.toISOString(),
-        timeMax: input.timeMax.toISOString(),
-        items: input.calendarIds.map((id) => ({ id })),
-      }),
-    });
+    }>(
+      `${GOOGLE_CALENDAR_API}/freeBusy`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          timeMin: input.timeMin.toISOString(),
+          timeMax: input.timeMax.toISOString(),
+          items: input.calendarIds.map((id) => ({ id })),
+        }),
+      },
+      auth,
+    );
     const busy: Interval[] = [];
     for (const calendar of Object.values(body.calendars ?? {})) {
       const failure = calendar.errors?.find((e) => e.reason !== 'notFound');
@@ -271,54 +326,87 @@ export class HttpGoogleClient extends GoogleClient {
   }
 
   async insertEvent(
-    accessToken: string,
+    auth: GoogleCredential,
     calendarId: string,
     input: GoogleEventInput,
   ): Promise<CreatedGoogleEvent> {
     const eventsUrl = `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(calendarId)}/events`;
-    let event = await this.json<GoogleEventResource>(
-      `${eventsUrl}?conferenceDataVersion=1&sendUpdates=all`,
-      {
-        method: 'POST',
-        headers: {
-          ...bearer(accessToken),
-          'Content-Type': 'application/json',
+    const eventUrl = `${eventsUrl}/${encodeURIComponent(input.id)}?conferenceDataVersion=1`;
+    const body = JSON.stringify({
+      id: input.id,
+      summary: input.summary,
+      description: input.description,
+      start: { dateTime: input.start.toISOString(), timeZone: input.timeZone },
+      end: { dateTime: input.end.toISOString(), timeZone: input.timeZone },
+      attendees: [
+        { email: input.attendee.email, displayName: input.attendee.name },
+      ],
+      conferenceData: {
+        createRequest: {
+          requestId: input.requestId,
+          conferenceSolutionKey: { type: 'hangoutsMeet' },
         },
-        body: JSON.stringify({
-          summary: input.summary,
-          description: input.description,
-          start: {
-            dateTime: input.start.toISOString(),
-            timeZone: input.timeZone,
-          },
-          end: { dateTime: input.end.toISOString(), timeZone: input.timeZone },
-          attendees: [
-            { email: input.attendee.email, displayName: input.attendee.name },
-          ],
-          conferenceData: {
-            createRequest: {
-              requestId: input.requestId,
-              conferenceSolutionKey: { type: 'hangoutsMeet' },
-            },
-          },
-          reminders: { useDefault: true },
-        }),
       },
-    );
-    if (!event.id) throw new GoogleApiError(502, 'no_event_id');
-    const id = event.id;
-    for (let poll = 0; poll < PENDING_POLLS && isPending(event); poll++) {
-      await this.sleep(PENDING_DELAY_MS);
-      event = await this.json<GoogleEventResource>(
-        `${eventsUrl}/${encodeURIComponent(id)}?conferenceDataVersion=1`,
-        { headers: bearer(accessToken) },
+      reminders: { useDefault: true },
+    });
+    let event: GoogleEventResource;
+    try {
+      event = await this.postEvent(
+        `${eventsUrl}?conferenceDataVersion=1&sendUpdates=all`,
+        body,
+        auth,
       );
+    } catch (error) {
+      if (!(error instanceof GoogleApiError) || error.status !== 409) {
+        throw error;
+      }
+      event = await this.json<GoogleEventResource>(eventUrl, {}, auth);
     }
-    return { id, meetUrl: meetUrlOf(event) };
+    const deadline = typeof auth === 'string' ? undefined : auth.deadline;
+    for (let poll = 0; poll < PENDING_POLLS && isPending(event); poll++) {
+      if (
+        deadline !== undefined &&
+        deadline - this.now() < PENDING_DELAY_MS + MIN_POLL_BUDGET_MS
+      ) {
+        break;
+      }
+      await this.sleep(PENDING_DELAY_MS);
+      try {
+        event = await this.json<GoogleEventResource>(eventUrl, {}, auth);
+      } catch {
+        break;
+      }
+    }
+    return { id: input.id, meetUrl: meetUrlOf(event) };
+  }
+
+  private async postEvent(
+    url: string,
+    body: string,
+    auth: GoogleCredential,
+  ): Promise<GoogleEventResource> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.json<GoogleEventResource>(
+          url,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          },
+          auth,
+        );
+      } catch (error) {
+        const retryable =
+          error instanceof GoogleApiError &&
+          (error.status === 0 || error.status >= 500);
+        if (!retryable || attempt >= INSERT_ATTEMPTS) throw error;
+      }
+    }
   }
 
   async patchEventTimes(
-    accessToken: string,
+    auth: GoogleCredential,
     calendarId: string,
     eventId: string,
     times: GoogleEventTimes,
@@ -327,10 +415,7 @@ export class HttpGoogleClient extends GoogleClient {
       `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}?sendUpdates=all`,
       {
         method: 'PATCH',
-        headers: {
-          ...bearer(accessToken),
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           start: {
             dateTime: times.start.toISOString(),
@@ -339,18 +424,20 @@ export class HttpGoogleClient extends GoogleClient {
           end: { dateTime: times.end.toISOString(), timeZone: times.timeZone },
         }),
       },
+      auth,
     );
   }
 
   async deleteEvent(
-    accessToken: string,
+    auth: GoogleCredential,
     calendarId: string,
     eventId: string,
   ): Promise<void> {
     try {
       await this.request(
         `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}?sendUpdates=all`,
-        { method: 'DELETE', headers: bearer(accessToken) },
+        { method: 'DELETE' },
+        auth,
       );
     } catch (error) {
       if (
@@ -405,18 +492,65 @@ export class HttpGoogleClient extends GoogleClient {
     };
   }
 
-  private async json<T>(url: string, init: RequestInit = {}): Promise<T> {
-    const response = await this.request(url, init);
+  private async json<T>(
+    url: string,
+    init: RequestOptions = {},
+    auth?: GoogleCredential,
+  ): Promise<T> {
+    const response = await this.request(url, init, auth);
     const text = await response.text();
     return (text ? JSON.parse(text) : {}) as T;
   }
 
-  private async request(url: string, init: RequestInit): Promise<Response> {
-    let response: Response;
+  /** One request; after a 401 it refreshes the token once and repeats only this request. */
+  private async request(
+    url: string,
+    init: RequestOptions,
+    auth?: GoogleCredential,
+  ): Promise<Response> {
+    const source: GoogleAuth | undefined =
+      typeof auth === 'string' ? { token: () => Promise.resolve(auth) } : auth;
+    let response = await this.send(
+      url,
+      init,
+      source ? await source.token() : undefined,
+      source?.deadline,
+    );
+    if (response.status === 401 && source?.refresh) {
+      response = await this.send(
+        url,
+        init,
+        await source.refresh(),
+        source.deadline,
+      );
+    }
+    if (response.ok) return response;
+    const reason = await errorReason(response);
+    if (reason === 'invalid_grant') throw new GoogleInvalidGrantError();
+    throw new GoogleApiError(response.status, reason);
+  }
+
+  private async send(
+    url: string,
+    init: RequestOptions,
+    accessToken: string | undefined,
+    deadline: number | undefined,
+  ): Promise<Response> {
+    const timeout = Math.min(
+      this.timeoutMs,
+      deadline === undefined ? Infinity : deadline - this.now(),
+    );
+    if (timeout <= 0) {
+      throw new GoogleApiError(0, 'timeout', 'Google time budget exhausted');
+    }
+    const headers = accessToken
+      ? { ...init.headers, ...bearer(accessToken) }
+      : init.headers;
     try {
-      response = await this.fetch(url, {
+      return await this.fetch(url, {
         ...init,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        headers,
+        signal: AbortSignal.timeout(timeout),
       });
     } catch (error) {
       throw new GoogleApiError(
@@ -425,10 +559,6 @@ export class HttpGoogleClient extends GoogleClient {
         `Google request failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    if (response.ok) return response;
-    const reason = await errorReason(response);
-    if (reason === 'invalid_grant') throw new GoogleInvalidGrantError();
-    throw new GoogleApiError(response.status, reason);
   }
 }
 

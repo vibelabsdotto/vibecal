@@ -18,11 +18,13 @@ import {
   type GoogleCalendarRow,
   type GoogleConnectionRow,
 } from '../database/schema';
+import { BusyCache } from './busy-cache';
 import {
   GoogleApiError,
   GoogleClient,
   GoogleInvalidGrantError,
   REQUIRED_CALENDAR_SCOPES,
+  type GoogleAuth,
   type GoogleCalendarEntry,
   type GoogleEventInput,
   type GoogleEventTimes,
@@ -38,6 +40,8 @@ import { createState, deriveStateKey, verifyState } from './oauth-state';
 /** Refresh the access token when it expires within this window (contract §6). */
 const REFRESH_MARGIN_MS = 60_000;
 const WRITABLE_ROLES = new Set(['owner', 'writer']);
+/** Time a best-effort cleanup delete of a half-created event may take. */
+const CLEANUP_BUDGET_MS = 5_000;
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -54,6 +58,7 @@ export class GoogleService {
   private readonly logger = new Logger(GoogleService.name);
   private readonly stateKey: Buffer;
   private readonly refreshes = new Map<string, Promise<string>>();
+  private readonly busyCache = new BusyCache();
 
   constructor(
     private readonly database: DatabaseService,
@@ -210,6 +215,7 @@ export class GoogleService {
         this.applyCalendars(tx, connectionId, calendars, target);
       });
       if (existing) this.refreshes.delete(existing.id);
+      this.busyCache.invalidate(state.userId);
       return `${settings}?google=connected`;
     } catch (error) {
       const reason =
@@ -222,8 +228,8 @@ export class GoogleService {
   }
 
   async syncCalendars(userId: string): Promise<GoogleStatus> {
-    const calendars = await this.withGoogle(userId, (token) =>
-      this.client.listCalendars(token),
+    const calendars = await this.withGoogle(userId, (auth) =>
+      this.client.listCalendars(auth),
     );
     const connection = this.requireConnection(userId);
     this.db.transaction((tx) =>
@@ -234,6 +240,7 @@ export class GoogleService {
         connection.targetCalendarId,
       ),
     );
+    this.busyCache.invalidate(userId);
     return this.getStatus(userId);
   }
 
@@ -281,6 +288,7 @@ export class GoogleService {
         }
       }
     });
+    this.busyCache.invalidate(userId);
     return this.getStatus(userId);
   }
 
@@ -298,29 +306,62 @@ export class GoogleService {
       .where(eq(googleConnections.id, connection.id))
       .run();
     this.refreshes.delete(connection.id);
+    this.busyCache.invalidate(userId);
   }
 
-  /** Busy intervals of the conflict calendars (primary if none is flagged). */
-  async getBusy(userId: string, range: Interval): Promise<Interval[]> {
-    return this.withGoogle(userId, (token, connection) =>
-      this.client.freeBusy(token, {
-        timeMin: new Date(range.start),
-        timeMax: new Date(range.end),
-        calendarIds: this.conflictCalendarIds(connection.id),
-      }),
+  /**
+   * Busy intervals of the conflict calendars (primary if none is flagged).
+   * Answers are cached for 60 s per host and window; `fresh` bypasses the
+   * cache (booking checks). Every event write and every settings change of
+   * the host invalidates it.
+   */
+  async getBusy(
+    userId: string,
+    range: Interval,
+    options: { fresh?: boolean; deadline?: number } = {},
+  ): Promise<Interval[]> {
+    const key = `${range.start}:${range.end}`;
+    if (!options.fresh) {
+      const cached = this.busyCache.get(userId, key);
+      if (cached) return cached;
+    }
+    const generation = this.busyCache.generation(userId);
+    const busy = await this.withGoogle(
+      userId,
+      (auth, connection) =>
+        this.client.freeBusy(auth, {
+          timeMin: new Date(range.start),
+          timeMax: new Date(range.end),
+          calendarIds: this.conflictCalendarIds(connection.id),
+        }),
+      options.deadline,
     );
+    this.busyCache.set(userId, key, busy, generation);
+    return busy;
   }
 
-  /** Creates the booking event with Meet in the target calendar. */
+  /** Drops the cached free/busy answers of a host. */
+  invalidateBusy(userId: string): void {
+    this.busyCache.invalidate(userId);
+  }
+
+  /**
+   * Creates the booking event with Meet in the target calendar under the
+   * fixed id `input.id`. If anything fails after the insert may have
+   * reached Google, that event is deleted best-effort before the error
+   * (503 `calendar_unavailable`) propagates.
+   */
   async createEvent(
     userId: string,
     input: GoogleEventInput,
+    deadline?: number,
   ): Promise<CreatedEvent> {
-    return this.withGoogle(userId, async (token, connection) => {
-      const calendarId = connection.targetCalendarId;
-      const event = await this.client.insertEvent(token, calendarId, input);
-      return { calendarId, eventId: event.id, meetUrl: event.meetUrl };
-    });
+    return this.withGoogle(
+      userId,
+      (auth, connection) =>
+        this.insertOrDiscard(userId, auth, connection.targetCalendarId, input),
+      deadline,
+    );
   }
 
   /**
@@ -332,30 +373,40 @@ export class GoogleService {
     ref: GoogleEventRef | null,
     times: GoogleEventTimes,
     recreate: GoogleEventInput,
+    deadline?: number,
   ): Promise<CreatedEvent | null> {
-    return this.withGoogle(userId, async (token, connection) => {
-      if (ref) {
-        try {
-          await this.client.patchEventTimes(
-            token,
-            ref.calendarId,
-            ref.eventId,
-            times,
-          );
-          return null;
-        } catch (error) {
-          if (
-            !(error instanceof GoogleApiError) ||
-            (error.status !== 404 && error.status !== 410)
-          ) {
-            throw error;
+    return this.withGoogle(
+      userId,
+      async (auth, connection) => {
+        if (ref) {
+          try {
+            await this.client.patchEventTimes(
+              auth,
+              ref.calendarId,
+              ref.eventId,
+              times,
+            );
+            return null;
+          } catch (error) {
+            if (
+              !(error instanceof GoogleApiError) ||
+              (error.status !== 404 && error.status !== 410)
+            ) {
+              throw error;
+            }
+          } finally {
+            this.busyCache.invalidate(userId);
           }
         }
-      }
-      const calendarId = connection.targetCalendarId;
-      const event = await this.client.insertEvent(token, calendarId, recreate);
-      return { calendarId, eventId: event.id, meetUrl: event.meetUrl };
-    });
+        return this.insertOrDiscard(
+          userId,
+          auth,
+          connection.targetCalendarId,
+          recreate,
+        );
+      },
+      deadline,
+    );
   }
 
   /**
@@ -365,8 +416,8 @@ export class GoogleService {
   async deleteEvent(userId: string, ref: GoogleEventRef): Promise<boolean> {
     if (!this.isAvailable(userId)) return false;
     try {
-      await this.withGoogle(userId, (token) =>
-        this.client.deleteEvent(token, ref.calendarId, ref.eventId),
+      await this.withGoogle(userId, (auth) =>
+        this.client.deleteEvent(auth, ref.calendarId, ref.eventId),
       );
       return true;
     } catch (error) {
@@ -377,37 +428,70 @@ export class GoogleService {
         return false;
       }
       throw error;
+    } finally {
+      this.busyCache.invalidate(userId);
     }
   }
 
+  private async insertOrDiscard(
+    userId: string,
+    auth: GoogleAuth,
+    calendarId: string,
+    input: GoogleEventInput,
+  ): Promise<CreatedEvent> {
+    try {
+      const event = await this.client.insertEvent(auth, calendarId, input);
+      return { calendarId, eventId: event.id, meetUrl: event.meetUrl };
+    } catch (error) {
+      try {
+        await this.client.deleteEvent(
+          { ...auth, deadline: Date.now() + CLEANUP_BUDGET_MS },
+          calendarId,
+          input.id,
+        );
+      } catch (cleanup) {
+        this.logger.warn(
+          `Could not delete half-created Google event ${input.id}: ${describe(cleanup)}`,
+        );
+      }
+      throw error;
+    } finally {
+      this.busyCache.invalidate(userId);
+    }
+  }
+
+  /**
+   * Runs `operation` with a `GoogleAuth` for the user's active connection:
+   * a 401 refreshes the token and repeats only the failed request (inside
+   * the client), never the whole operation.
+   */
   private async withGoogle<T>(
     userId: string,
     operation: (
-      accessToken: string,
+      auth: GoogleAuth,
       connection: GoogleConnectionRow,
     ) => Promise<T>,
+    deadline?: number,
   ): Promise<T> {
     const connection = this.findConnection(userId);
     if (!connection || connection.status !== 'active') {
       throw calendarNotConnected();
     }
+    let current: Promise<string> | null = null;
+    const auth: GoogleAuth = {
+      token: () => (current ??= this.accessToken(connection)),
+      refresh: () => (current = this.accessToken(connection, true)),
+      deadline,
+    };
     try {
-      try {
-        return await operation(await this.accessToken(connection), connection);
-      } catch (error) {
-        if (!(error instanceof GoogleApiError) || error.status !== 401)
-          throw error;
-        return await operation(
-          await this.accessToken(connection, true),
-          connection,
-        );
-      }
+      return await operation(auth, connection);
     } catch (error) {
       if (
         error instanceof GoogleInvalidGrantError ||
         error instanceof UnreadableTokenError
       ) {
         this.markInvalid(connection.id);
+        this.busyCache.invalidate(userId);
         throw calendarNotConnected(
           'Google Calendar access was revoked, please reconnect',
         );

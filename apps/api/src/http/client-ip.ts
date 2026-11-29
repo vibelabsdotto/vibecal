@@ -46,8 +46,16 @@ export function clientIpOf(req: IpRequest): string | undefined {
 }
 
 /** Throttler tracker: one bucket per resolved client IP. */
-export function throttlerTracker(req: Record<string, unknown>): Promise<string> {
-  return Promise.resolve(clientIpOf(req as unknown as IpRequest) ?? 'unknown');
+export function throttlerTracker(
+  req: Record<string, unknown>,
+): Promise<string> {
+  const headers = isHeaderBag(req.headers) ? req.headers : {};
+  const ip = typeof req.ip === 'string' ? req.ip : undefined;
+  return Promise.resolve(clientIpOf({ headers, ip }) ?? 'unknown');
+}
+
+function isHeaderBag(value: unknown): value is Request['headers'] {
+  return typeof value === 'object' && value !== null;
 }
 
 /** `@ClientIp()` handler parameter: the resolved client IP. */

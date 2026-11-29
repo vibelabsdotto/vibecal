@@ -3,8 +3,10 @@ import {
   GOOGLE_TOKEN_URL,
   GoogleApiError,
   GoogleInvalidGrantError,
+  googleEventId,
   HttpGoogleClient,
   type FetchLike,
+  type GoogleAuth,
 } from './google-client';
 
 interface Call {
@@ -36,22 +38,41 @@ const json = (body: unknown, status = 200) =>
     headers: { 'Content-Type': 'application/json' },
   });
 
-function client(responses: (Response | Error)[]) {
+function client(responses: (Response | Error)[], clock = { now: 0 }) {
   const mock = mockFetch(responses);
   const sleeps: number[] = [];
   const google = new HttpGoogleClient({
     clientId: 'client-id.apps.googleusercontent.com',
     clientSecret: 'client-secret',
     fetch: mock.fetch,
+    now: () => clock.now,
     sleep: (ms) => {
       sleeps.push(ms);
+      clock.now += ms;
       return Promise.resolve();
     },
   });
   return { google, calls: mock.calls, sleeps };
 }
 
+/** A GoogleAuth whose refresh hands out `ya29.fresh`. */
+function refreshingAuth(deadline?: number) {
+  const refreshes: string[] = [];
+  const auth: GoogleAuth = {
+    token: () => Promise.resolve('ya29.stale'),
+    refresh: () => {
+      refreshes.push('refresh');
+      return Promise.resolve('ya29.fresh');
+    },
+    deadline,
+  };
+  return { auth, refreshes };
+}
+
+const EVENT_ID = googleEventId('uid123');
+
 const eventInput = {
+  id: EVENT_ID,
   summary: '30 Minute Meeting – Ada',
   description: 'Hi\n\nManage booking: http://localhost:3040/booking/uid123',
   start: new Date('2026-03-02T08:00:00Z'),
@@ -59,6 +80,10 @@ const eventInput = {
   timeZone: 'Europe/Berlin',
   attendee: { email: 'ada@example.com', name: 'Ada' },
   requestId: 'uid123',
+};
+
+const pending = {
+  conferenceData: { createRequest: { status: { statusCode: 'pending' } } },
 };
 
 describe('HttpGoogleClient', () => {
@@ -259,7 +284,7 @@ describe('HttpGoogleClient', () => {
       eventInput,
     );
     expect(event).toEqual({
-      id: 'evt1',
+      id: EVENT_ID,
       meetUrl: 'https://meet.google.com/abc-defg-hij',
     });
     expect(sleeps).toEqual([]);
@@ -270,6 +295,7 @@ describe('HttpGoogleClient', () => {
     expect(url.searchParams.get('conferenceDataVersion')).toBe('1');
     expect(url.searchParams.get('sendUpdates')).toBe('all');
     expect(JSON.parse(calls[0].body!)).toEqual({
+      id: EVENT_ID,
       summary: '30 Minute Meeting – Ada',
       description: eventInput.description,
       start: {
@@ -289,14 +315,11 @@ describe('HttpGoogleClient', () => {
   });
 
   it('polls a pending conference until it is ready', async () => {
-    const pending = {
-      conferenceData: { createRequest: { status: { statusCode: 'pending' } } },
-    };
     const { google, calls, sleeps } = client([
-      json({ id: 'evt1', ...pending }),
-      json({ id: 'evt1', ...pending }),
+      json({ id: EVENT_ID, ...pending }),
+      json({ id: EVENT_ID, ...pending }),
       json({
-        id: 'evt1',
+        id: EVENT_ID,
         conferenceData: {
           createRequest: { status: { statusCode: 'success' } },
           entryPoints: [
@@ -313,23 +336,137 @@ describe('HttpGoogleClient', () => {
     expect(event.meetUrl).toBe('https://meet.google.com/xyz-abcd-efg');
     expect(sleeps).toEqual([500, 500]);
     expect(calls.slice(1).map((c) => c.method)).toEqual(['GET', 'GET']);
-    expect(calls[1].url).toContain('/events/evt1?conferenceDataVersion=1');
+    expect(calls[1].url).toContain(
+      `/events/${EVENT_ID}?conferenceDataVersion=1`,
+    );
   });
 
-  it('gives up polling after three attempts', async () => {
-    const pending = {
-      conferenceData: { createRequest: { status: { statusCode: 'pending' } } },
-    };
+  it('gives up polling after two attempts', async () => {
     const { google, calls, sleeps } = client([
-      json({ id: 'evt1', ...pending }),
-      json({ id: 'evt1', ...pending }),
-      json({ id: 'evt1', ...pending }),
-      json({ id: 'evt1', ...pending }),
+      json({ id: EVENT_ID, ...pending }),
+      json({ id: EVENT_ID, ...pending }),
+      json({ id: EVENT_ID, ...pending }),
     ]);
     const event = await google.insertEvent('ya29', 'primary', eventInput);
-    expect(event).toEqual({ id: 'evt1', meetUrl: null });
-    expect(sleeps).toEqual([500, 500, 500]);
-    expect(calls).toHaveLength(4);
+    expect(event).toEqual({ id: EVENT_ID, meetUrl: null });
+    expect(sleeps).toEqual([500, 500]);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('treats a failing poll as "no Meet link yet" instead of failing the insert', async () => {
+    const { google, calls } = client([
+      json({ id: EVENT_ID, ...pending }),
+      json({ error: { code: 500, errors: [{ reason: 'backendError' }] } }, 500),
+    ]);
+    await expect(
+      google.insertEvent('ya29', 'primary', eventInput),
+    ).resolves.toEqual({ id: EVENT_ID, meetUrl: null });
+    expect(calls.map((c) => c.method)).toEqual(['POST', 'GET']);
+
+    const timeout = client([
+      json({ id: EVENT_ID, ...pending }),
+      new DOMException('The operation timed out', 'TimeoutError'),
+    ]);
+    await expect(
+      timeout.google.insertEvent('ya29', 'primary', eventInput),
+    ).resolves.toEqual({ id: EVENT_ID, meetUrl: null });
+  });
+
+  it('a 401 while polling refreshes and repeats only that GET, never the insert', async () => {
+    const { auth, refreshes } = refreshingAuth();
+    const { google, calls } = client([
+      json({ id: EVENT_ID, ...pending }),
+      json({ error: { code: 401, status: 'UNAUTHENTICATED' } }, 401),
+      json({
+        id: EVENT_ID,
+        hangoutLink: 'https://meet.google.com/aaa-bbbb-ccc',
+      }),
+    ]);
+    const event = await google.insertEvent(auth, 'primary', eventInput);
+    expect(event.meetUrl).toBe('https://meet.google.com/aaa-bbbb-ccc');
+    expect(refreshes).toHaveLength(1);
+    expect(calls.map((c) => c.method)).toEqual(['POST', 'GET', 'GET']);
+    expect(calls.map((c) => c.headers.Authorization)).toEqual([
+      'Bearer ya29.stale',
+      'Bearer ya29.stale',
+      'Bearer ya29.fresh',
+    ]);
+  });
+
+  it('a 401 on the insert refreshes and repeats the POST once', async () => {
+    const { auth, refreshes } = refreshingAuth();
+    const { google, calls } = client([
+      json({ error: { code: 401, status: 'UNAUTHENTICATED' } }, 401),
+      json({
+        id: EVENT_ID,
+        hangoutLink: 'https://meet.google.com/aaa-bbbb-ccc',
+      }),
+    ]);
+    await google.insertEvent(auth, 'primary', eventInput);
+    expect(refreshes).toHaveLength(1);
+    expect(calls.map((c) => c.method)).toEqual(['POST', 'POST']);
+  });
+
+  it('retries the POST after a network failure and reconciles the 409 with the existing event', async () => {
+    const { google, calls } = client([
+      new TypeError('socket hang up'),
+      json({ error: { code: 409, errors: [{ reason: 'duplicate' }] } }, 409),
+      json({
+        id: EVENT_ID,
+        hangoutLink: 'https://meet.google.com/xxx-yyyy-zzz',
+      }),
+    ]);
+    await expect(
+      google.insertEvent('ya29', 'primary', eventInput),
+    ).resolves.toEqual({
+      id: EVENT_ID,
+      meetUrl: 'https://meet.google.com/xxx-yyyy-zzz',
+    });
+    expect(calls.map((c) => c.method)).toEqual(['POST', 'POST', 'GET']);
+    expect(JSON.parse(calls[1].body!)).toMatchObject({ id: EVENT_ID });
+    expect(calls[2].url).toContain(`/events/${EVENT_ID}?`);
+  });
+
+  it('gives up after two failed POSTs', async () => {
+    const { google, calls } = client([
+      new TypeError('fetch failed'),
+      json({ error: { code: 503, errors: [{ reason: 'backendError' }] } }, 503),
+    ]);
+    await expect(
+      google.insertEvent('ya29', 'primary', eventInput),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('respects the deadline: no poll without budget, no request after it', async () => {
+    const clock = { now: 1_000 };
+    const { google, calls, sleeps } = client(
+      [json({ id: EVENT_ID, ...pending })],
+      clock,
+    );
+    const { auth } = refreshingAuth(clock.now + 1_200);
+    await expect(
+      google.insertEvent(auth, 'primary', eventInput),
+    ).resolves.toEqual({ id: EVENT_ID, meetUrl: null });
+    expect(sleeps).toEqual([]);
+    expect(calls).toHaveLength(1);
+
+    const expired = client([], { now: 5_000 });
+    await expect(
+      expired.google.freeBusy(refreshingAuth(4_999).auth, {
+        timeMin: new Date(),
+        timeMax: new Date(),
+        calendarIds: ['primary'],
+      }),
+    ).rejects.toMatchObject({ status: 0, reason: 'timeout' });
+    expect(expired.calls).toHaveLength(0);
+  });
+
+  it('derives base32hex event ids from the booking uid', () => {
+    const id = googleEventId('Xy_-0123456789abcdefABCDEFghijklmn');
+    expect(id).toMatch(/^[a-v0-9]{5,1024}$/);
+    expect(googleEventId('Xy_-0123456789abcdefABCDEFghijklmn')).toBe(id);
+    expect(googleEventId('Xy_-0123456789abcdefABCDEFghijklmn-r1')).not.toBe(id);
   });
 
   it('patches event times with sendUpdates=all', async () => {

@@ -10,6 +10,8 @@ export type ApiErrorCode =
   | 'calendar_not_connected'
   | 'calendar_unavailable'
   | 'rate_limited'
+  | 'booking_limit'
+  | 'captcha_failed'
   | 'payload_too_large'
   | 'internal_error';
 
@@ -66,3 +68,10 @@ export const calendarUnavailable = (
   message = 'Google Calendar is unavailable, please try again',
 ): ApiError =>
   new ApiError(HttpStatus.SERVICE_UNAVAILABLE, 'calendar_unavailable', message);
+
+export const bookingLimit = (message: string): ApiError =>
+  new ApiError(HttpStatus.TOO_MANY_REQUESTS, 'booking_limit', message);
+
+export const captchaFailed = (
+  message = 'The captcha could not be verified, please try again',
+): ApiError => new ApiError(HttpStatus.BAD_REQUEST, 'captcha_failed', message);

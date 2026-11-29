@@ -5,6 +5,7 @@ import { isValidTimeZone } from '../common/time';
 import { DatabaseService } from '../database/database.service';
 import {
   bookings,
+  eventTypes,
   scheduleOverrides,
   scheduleRules,
   schedules,
@@ -24,6 +25,8 @@ import {
 } from './slots';
 
 const MINUTE = 60_000;
+/** Largest buffer an event type may have (event-type DTO), in ms. */
+const MAX_BUFFER = 240 * MINUTE;
 
 export interface GetSlotsInput {
   userId: string;
@@ -34,6 +37,10 @@ export interface GetSlotsInput {
   timeZone: string;
   /** Booking being rescheduled: its own time does not count as busy. */
   excludeBookingUid?: string;
+  /** Skip the free/busy cache (booking checks). */
+  fresh?: boolean;
+  /** Epoch ms by which Google must have answered. */
+  deadline?: number;
   now?: number;
 }
 
@@ -79,7 +86,10 @@ export class AvailabilityService {
         range.end +
         (eventType.durationMinutes + eventType.bufferAfterMinutes) * MINUTE,
     };
-    let googleBusy = await this.google.getBusy(userId, window);
+    let googleBusy = await this.google.getBusy(userId, window, {
+      fresh: input.fresh,
+      deadline: input.deadline,
+    });
     const own = input.excludeBookingUid
       ? this.findAccepted(userId, input.excludeBookingUid)
       : undefined;
@@ -130,28 +140,46 @@ export class AvailabilityService {
     };
   }
 
+  /**
+   * Accepted VibeCal bookings as busy time, each widened by the buffers of
+   * its own event type (like Cal.diy), so a new slot keeps the buffer an
+   * existing meeting asked for.
+   */
   private bookingBusy(
     userId: string,
     window: Interval,
     excludeUid: string | undefined,
   ): Interval[] {
     return this.database.db
-      .select({ start: bookings.startTime, end: bookings.endTime })
+      .select({
+        start: bookings.startTime,
+        end: bookings.endTime,
+        before: eventTypes.bufferBeforeMinutes,
+        after: eventTypes.bufferAfterMinutes,
+      })
       .from(bookings)
+      .leftJoin(eventTypes, eq(eventTypes.id, bookings.eventTypeId))
       .where(
         and(
           eq(bookings.userId, userId),
           eq(bookings.status, 'accepted'),
-          lt(bookings.startTime, new Date(window.end).toISOString()),
-          gt(bookings.endTime, new Date(window.start).toISOString()),
+          lt(
+            bookings.startTime,
+            new Date(window.end + MAX_BUFFER).toISOString(),
+          ),
+          gt(
+            bookings.endTime,
+            new Date(window.start - MAX_BUFFER).toISOString(),
+          ),
           excludeUid ? ne(bookings.uid, excludeUid) : undefined,
         ),
       )
       .all()
       .map((row) => ({
-        start: Date.parse(row.start),
-        end: Date.parse(row.end),
-      }));
+        start: Date.parse(row.start) - (row.before ?? 0) * MINUTE,
+        end: Date.parse(row.end) + (row.after ?? 0) * MINUTE,
+      }))
+      .filter((busy) => busy.start < window.end && busy.end > window.start);
   }
 
   private findAccepted(userId: string, uid: string): Interval | undefined {

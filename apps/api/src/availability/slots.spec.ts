@@ -157,19 +157,18 @@ describe('slot engine', () => {
       ]),
       overrides: [{ date: '2026-03-28', startMinute: 7 * 60, endMinute: 1440 }],
     };
-    const cases: { name: string; schedule: ScheduleInput; days: string[] }[] =
-      [
-        {
-          name: '24/7',
-          schedule: always,
-          days: ['2026-12-10', '2026-03-29', '2026-10-25'],
-        },
-        {
-          name: 'evening + early morning with an override',
-          schedule: lateShift,
-          days: ['2026-03-28', '2026-03-29', '2026-10-25'],
-        },
-      ];
+    const cases: { name: string; schedule: ScheduleInput; days: string[] }[] = [
+      {
+        name: '24/7',
+        schedule: always,
+        days: ['2026-12-10', '2026-03-29', '2026-10-25'],
+      },
+      {
+        name: 'evening + early morning with an override',
+        schedule: lateShift,
+        days: ['2026-03-28', '2026-03-29', '2026-10-25'],
+      },
+    ];
     const durations = [25, 50, 90];
 
     for (const { name, schedule, days } of cases) {

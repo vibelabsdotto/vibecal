@@ -1,9 +1,22 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, asc, desc, eq, gt, lt, lte, or, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  lt,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { AvailabilityService } from '../availability/availability.service';
 import { localDate } from '../availability/slots';
 import {
   badRequest,
+  bookingLimit,
   conflict,
   notFound,
   slotUnavailable,
@@ -20,14 +33,21 @@ import {
   type EventTypeRow,
   type UserRow,
 } from '../database/schema';
-import type { GoogleEventInput } from '../google/google-client';
+import { googleEventId, type GoogleEventInput } from '../google/google-client';
 import { GoogleService } from '../google/google.service';
 import type { BookingListStatus } from './bookings.dto';
 import type { Booking, BookingPage, PublicBooking } from './bookings.types';
+import { eventAttendeeName, eventDescription } from './event-text';
 import { KeyedMutex } from './keyed-mutex';
 
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const DEFAULT_PAGE_SIZE = 50;
+/**
+ * Google time per booking write (free/busy check, insert or patch, Meet
+ * polls), well under the ~30 s the web's /api proxy waits.
+ */
+const GOOGLE_BUDGET_MS = 18_000;
 
 export interface BookInput {
   start: string;
@@ -82,17 +102,19 @@ export class BookingsService {
         start: ['must be an ISO-8601 date-time'],
       });
     }
-    const uid = await this.mutex.run(host.id, () =>
-      input.rescheduleUid
+    const uid = await this.mutex.run(host.id, () => {
+      const deadline = Date.now() + GOOGLE_BUDGET_MS;
+      return input.rescheduleUid
         ? this.reschedule(
             host,
             eventType,
             input.rescheduleUid,
             start,
             input.timeZone,
+            deadline,
           )
-        : this.create(host, eventType, input, start),
-    );
+        : this.create(host, eventType, input, start, deadline);
+    });
     return this.getPublic(uid);
   }
 
@@ -253,20 +275,22 @@ export class BookingsService {
     eventType: EventTypeRow,
     input: BookInput,
     start: number,
+    deadline: number,
   ): Promise<string> {
-    await this.assertSlot(host.id, eventType, start, input.timeZone);
+    this.assertWithinLimits(host.id, input.email);
+    await this.assertSlot(host.id, eventType, start, input.timeZone, deadline);
     const uid = newBookingUid();
     const end = start + eventType.durationMinutes * MINUTE;
     const notes = input.notes?.trim() ?? '';
     const event = this.eventInput(host, eventType, {
       uid,
+      key: uid,
       start,
       end,
-      notes,
       attendeeName: input.name,
       attendeeEmail: input.email,
     });
-    const created = await this.google.createEvent(host.id, event);
+    const created = await this.google.createEvent(host.id, event, deadline);
     const now = nowIso();
     try {
       this.db
@@ -311,6 +335,7 @@ export class BookingsService {
     uid: string,
     start: number,
     timeZone: string,
+    deadline: number,
   ): Promise<string> {
     const booking = this.db
       .select()
@@ -322,7 +347,14 @@ export class BookingsService {
       throw badRequest('rescheduleUid belongs to a different event type');
     }
     assertChangeable(booking);
-    await this.assertSlot(host.id, eventType, start, timeZone, booking.uid);
+    await this.assertSlot(
+      host.id,
+      eventType,
+      start,
+      timeZone,
+      deadline,
+      booking.uid,
+    );
     const end = start + eventType.durationMinutes * MINUTE;
     const ref =
       booking.googleCalendarId && booking.googleEventId
@@ -337,12 +369,13 @@ export class BookingsService {
       { start: new Date(start), end: new Date(end), timeZone: host.timeZone },
       this.eventInput(host, eventType, {
         uid: booking.uid,
+        key: `${booking.uid}-r${booking.rescheduleCount + 1}`,
         start,
         end,
-        notes: booking.notes,
         attendeeName: booking.attendeeName,
         attendeeEmail: booking.attendeeEmail,
       }),
+      deadline,
     );
     this.db
       .update(bookings)
@@ -356,7 +389,7 @@ export class BookingsService {
           ? {
               googleCalendarId: recreated.calendarId,
               googleEventId: recreated.eventId,
-              meetUrl: recreated.meetUrl,
+              meetUrl: recreated.meetUrl ?? booking.meetUrl,
             }
           : {}),
       })
@@ -378,23 +411,69 @@ export class BookingsService {
         .get();
       if (!current) throw notFound('Booking not found');
       assertChangeable(current);
-      if (current.googleCalendarId && current.googleEventId) {
-        await this.google.deleteEvent(current.userId, {
-          calendarId: current.googleCalendarId,
-          eventId: current.googleEventId,
-        });
-      }
+      const removed =
+        current.googleCalendarId && current.googleEventId
+          ? await this.google.deleteEvent(current.userId, {
+              calendarId: current.googleCalendarId,
+              eventId: current.googleEventId,
+            })
+          : true;
       this.db
         .update(bookings)
         .set({
           status: 'cancelled',
           cancelledBy: by,
           cancellationReason: reason?.trim() ?? '',
+          googleSyncPending: !removed,
           updatedAt: nowIso(),
         })
         .where(eq(bookings.id, current.id))
         .run();
     });
+  }
+
+  /**
+   * Invitation-spam guard (contract §13 "Bookings"): per host at most
+   * `BOOKING_LIMIT_PER_ATTENDEE` accepted future bookings per attendee email
+   * and `BOOKING_LIMIT_PER_HOUR` bookings created in the last hour,
+   * cancelled ones included. Runs under the host mutex.
+   */
+  private assertWithinLimits(userId: string, email: string): void {
+    const now = Date.now();
+    const perAttendee =
+      this.db
+        .select({ n: count() })
+        .from(bookings)
+        .where(
+          and(
+            eq(bookings.userId, userId),
+            eq(bookings.status, 'accepted'),
+            gt(bookings.startTime, new Date(now).toISOString()),
+            sql`lower(${bookings.attendeeEmail}) = ${email.toLowerCase()}`,
+          ),
+        )
+        .get()?.n ?? 0;
+    if (perAttendee >= this.config.bookingLimitPerAttendee) {
+      throw bookingLimit(
+        'This email address already has the maximum number of upcoming bookings with this host',
+      );
+    }
+    const lastHour =
+      this.db
+        .select({ n: count() })
+        .from(bookings)
+        .where(
+          and(
+            eq(bookings.userId, userId),
+            gt(bookings.createdAt, new Date(now - HOUR).toISOString()),
+          ),
+        )
+        .get()?.n ?? 0;
+    if (lastHour >= this.config.bookingLimitPerHour) {
+      throw bookingLimit(
+        'This host received too many bookings in the last hour, please try again later',
+      );
+    }
   }
 
   /** `start` must be one of the freshly computed slots of its day (attendee time zone). */
@@ -403,6 +482,7 @@ export class BookingsService {
     eventType: EventTypeRow,
     start: number,
     timeZone: string,
+    deadline: number,
     excludeBookingUid?: string,
   ): Promise<void> {
     const day = localDate(start, timeZone);
@@ -413,6 +493,8 @@ export class BookingsService {
       to: day,
       timeZone,
       excludeBookingUid,
+      fresh: true,
+      deadline,
     });
     if (!(result.slots[day] ?? []).includes(new Date(start).toISOString())) {
       throw slotUnavailable();
@@ -424,22 +506,24 @@ export class BookingsService {
     eventType: EventTypeSummary,
     booking: {
       uid: string;
+      /** Idempotency key of this Google event: the uid, `${uid}-rN` when recreated. */
+      key: string;
       start: number;
       end: number;
-      notes: string;
       attendeeName: string;
       attendeeEmail: string;
     },
   ): GoogleEventInput {
-    const manage = `Manage booking: ${this.manageUrl(booking.uid)}`;
+    const name = eventAttendeeName(booking.attendeeName);
     return {
-      summary: `${eventType.title} – ${booking.attendeeName}`,
-      description: booking.notes ? `${booking.notes}\n\n${manage}` : manage,
+      id: googleEventId(booking.key),
+      summary: `${eventType.title} – ${name}`,
+      description: eventDescription(this.manageUrl(booking.uid)),
       start: new Date(booking.start),
       end: new Date(booking.end),
       timeZone: host.timeZone,
-      attendee: { email: booking.attendeeEmail, name: booking.attendeeName },
-      requestId: booking.uid,
+      attendee: { email: booking.attendeeEmail, name },
+      requestId: booking.key,
     };
   }
 
@@ -482,6 +566,7 @@ export class BookingsService {
       cancellationReason: row.cancellationReason,
       cancelledBy: row.cancelledBy,
       rescheduleCount: row.rescheduleCount,
+      googleSyncPending: row.googleSyncPending,
       manageUrl: this.manageUrl(row.uid),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,

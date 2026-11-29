@@ -182,11 +182,15 @@ export const bookings = sqliteTable(
     cancellationReason: text('cancellation_reason').notNull().default(''),
     cancelledBy: text('cancelled_by', { enum: ['host', 'attendee'] }),
     rescheduleCount: integer('reschedule_count').notNull().default(0),
+    googleSyncPending: integer('google_sync_pending', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [
     index('bookings_user_start_idx').on(table.userId, table.startTime),
+    index('bookings_user_created_idx').on(table.userId, table.createdAt),
   ],
 );
 

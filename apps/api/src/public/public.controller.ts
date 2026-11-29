@@ -17,6 +17,7 @@ import {
 import { BookingsService } from '../bookings/bookings.service';
 import type { PublicBooking } from '../bookings/bookings.types';
 import { BookingRateLimit, PublicRateLimit } from '../common/throttle';
+import { ClientIp } from '../http/client-ip';
 import { PublicService } from './public.service';
 import type { PublicEventTypePage, PublicProfile } from './public.types';
 
@@ -54,8 +55,11 @@ export class PublicController {
 
   @BookingRateLimit()
   @Post('bookings')
-  book(@Body() body: CreatePublicBookingDto): Promise<PublicBooking> {
-    return this.service.book(body);
+  book(
+    @Body() body: CreatePublicBookingDto,
+    @ClientIp() clientIp: string | undefined,
+  ): Promise<PublicBooking> {
+    return this.service.book(body, clientIp);
   }
 
   @Get('bookings/:uid')

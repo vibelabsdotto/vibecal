@@ -56,6 +56,12 @@ export class CreatePublicBookingDto {
   @MaxLength(64)
   rescheduleUid?: string;
 
+  /** Cloudflare Turnstile response token; required when TURNSTILE_SECRET_KEY is set. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  turnstileToken?: string;
+
   /** Honeypot: humans never see this field, so any value means a bot. */
   @IsOptional()
   @IsString()

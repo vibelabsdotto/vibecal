@@ -19,6 +19,8 @@ export interface Booking {
   cancellationReason: string;
   cancelledBy: 'host' | 'attendee' | null;
   rescheduleCount: number;
+  /** Cancelled while Google was not connected: the Google event may still exist. */
+  googleSyncPending: boolean;
   manageUrl: string;
   createdAt: string;
   updatedAt: string;

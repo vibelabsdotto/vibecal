@@ -38,6 +38,8 @@ const DEFAULT_MESSAGE: Record<ApiErrorCode, string> = {
   calendar_not_connected: 'Google Calendar is not connected',
   calendar_unavailable: 'Google Calendar is unavailable, please try again',
   rate_limited: 'Too many requests, please slow down',
+  booking_limit: 'Too many bookings, please try again later',
+  captcha_failed: 'The captcha could not be verified, please try again',
   payload_too_large: 'Request body too large',
   internal_error: 'Internal server error',
 };

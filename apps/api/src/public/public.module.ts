@@ -4,11 +4,15 @@ import { BookingsModule } from '../bookings/bookings.module';
 import { GoogleModule } from '../google/google.module';
 import { PublicController } from './public.controller';
 import { PublicService } from './public.service';
+import { TurnstileClient } from './turnstile';
 
 @Module({
   imports: [AvailabilityModule, BookingsModule, GoogleModule],
   controllers: [PublicController],
-  providers: [PublicService],
+  providers: [
+    PublicService,
+    { provide: TurnstileClient, useFactory: () => new TurnstileClient() },
+  ],
   exports: [PublicService],
 })
 export class PublicModule {}

@@ -3,7 +3,8 @@ import { and, asc, eq } from 'drizzle-orm';
 import { AvailabilityService } from '../availability/availability.service';
 import type { PublicSlotsQuery } from '../availability/availability.dto';
 import type { SlotsResult } from '../availability/slots';
-import { badRequest, notFound } from '../common/api-error';
+import { badRequest, captchaFailed, notFound } from '../common/api-error';
+import { AppConfig } from '../config/app-config';
 import { DatabaseService } from '../database/database.service';
 import {
   eventTypes,
@@ -15,6 +16,7 @@ import type { CreatePublicBookingDto } from '../bookings/bookings.dto';
 import { BookingsService } from '../bookings/bookings.service';
 import type { PublicBooking } from '../bookings/bookings.types';
 import { GoogleService } from '../google/google.service';
+import { TurnstileClient } from './turnstile';
 import type {
   PublicEventTypePage,
   PublicHost,
@@ -29,6 +31,8 @@ export class PublicService {
     private readonly google: GoogleService,
     private readonly availability: AvailabilityService,
     private readonly bookings: BookingsService,
+    private readonly config: AppConfig,
+    private readonly turnstile: TurnstileClient,
   ) {}
 
   getProfile(username: string): PublicProfile {
@@ -83,12 +87,26 @@ export class PublicService {
     });
   }
 
-  book(input: CreatePublicBookingDto): Promise<PublicBooking> {
+  /**
+   * Create or reschedule. With `TURNSTILE_SECRET_KEY` set, `turnstileToken`
+   * must pass Cloudflare's check first (`400 captcha_failed`).
+   */
+  async book(
+    input: CreatePublicBookingDto,
+    clientIp?: string,
+  ): Promise<PublicBooking> {
     if (input.website !== undefined && input.website.trim() !== '') {
       throw badRequest('Invalid request');
     }
     const host = this.findHost(input.username);
     const type = this.findEventType(host, input.slug);
+    const secret = this.config.turnstileSecretKey;
+    if (secret) {
+      const token = input.turnstileToken?.trim();
+      if (!token || !(await this.turnstile.verify(secret, token, clientIp))) {
+        throw captchaFailed();
+      }
+    }
     return this.bookings.book(host, type, input);
   }
 

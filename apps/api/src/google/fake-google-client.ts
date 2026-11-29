@@ -7,6 +7,7 @@ import {
   GoogleInvalidGrantError,
   type CreatedGoogleEvent,
   type GoogleCalendarEntry,
+  type GoogleCredential,
   type GoogleEventInput,
   type GoogleEventTimes,
   type GoogleTokens,
@@ -43,6 +44,7 @@ export class FakeGoogleClient extends GoogleClient {
   readonly deletedEventIds: string[] = [];
   readonly revokedTokens: string[] = [];
   readonly busy: FakeBusy[] = [];
+  freeBusyCalls = 0;
   calendars: GoogleCalendarEntry[] = [
     {
       id: FAKE_GOOGLE_EMAIL,
@@ -95,19 +97,20 @@ export class FakeGoogleClient extends GoogleClient {
     });
   }
 
-  getUserEmail(): Promise<string> {
-    return this.run(() => FAKE_GOOGLE_EMAIL);
+  getUserEmail(auth: GoogleCredential): Promise<string> {
+    return this.run(() => FAKE_GOOGLE_EMAIL, auth);
   }
 
-  listCalendars(): Promise<GoogleCalendarEntry[]> {
-    return this.run(() => this.calendars.map((c) => ({ ...c })));
+  listCalendars(auth: GoogleCredential): Promise<GoogleCalendarEntry[]> {
+    return this.run(() => this.calendars.map((c) => ({ ...c })), auth);
   }
 
   freeBusy(
-    _accessToken: string,
+    auth: GoogleCredential,
     input: { timeMin: Date; timeMax: Date; calendarIds: string[] },
   ): Promise<Interval[]> {
     return this.run(() => {
+      this.freeBusyCalls++;
       const ids = new Set(input.calendarIds);
       const min = input.timeMin.getTime();
       const max = input.timeMax.getTime();
@@ -119,24 +122,25 @@ export class FakeGoogleClient extends GoogleClient {
       return [...fromEvents, ...this.busy]
         .filter((b) => ids.has(b.calendarId) && b.start < max && b.end > min)
         .map(({ start, end }) => ({ start, end }));
-    });
+    }, auth);
   }
 
   insertEvent(
-    _accessToken: string,
+    auth: GoogleCredential,
     calendarId: string,
     input: GoogleEventInput,
   ): Promise<CreatedGoogleEvent> {
     return this.run(() => {
-      const id = `fake${letters(20)}`;
+      const existing = this.events.get(input.id);
+      if (existing) return { id: existing.id, meetUrl: existing.meetUrl };
       const meetUrl = `https://meet.google.com/fake-${letters(4)}-${letters(3)}`;
-      this.events.set(id, { ...input, id, calendarId, meetUrl });
-      return { id, meetUrl };
-    });
+      this.events.set(input.id, { ...input, calendarId, meetUrl });
+      return { id: input.id, meetUrl };
+    }, auth);
   }
 
   patchEventTimes(
-    _accessToken: string,
+    auth: GoogleCredential,
     calendarId: string,
     eventId: string,
     times: GoogleEventTimes,
@@ -147,18 +151,18 @@ export class FakeGoogleClient extends GoogleClient {
         throw new GoogleApiError(404, 'notFound');
       }
       this.events.set(eventId, { ...event, ...times });
-    });
+    }, auth);
   }
 
   deleteEvent(
-    _accessToken: string,
+    auth: GoogleCredential,
     _calendarId: string,
     eventId: string,
   ): Promise<void> {
     return this.run(() => {
       this.events.delete(eventId);
       this.deletedEventIds.push(eventId);
-    });
+    }, auth);
   }
 
   revoke(token: string): Promise<void> {
@@ -176,8 +180,13 @@ export class FakeGoogleClient extends GoogleClient {
     };
   }
 
-  private run<T>(operation: () => T): Promise<T> {
-    if (this.failure) return Promise.reject(this.failure);
-    return new Promise((resolve) => resolve(operation()));
+  /** Like Google: a call first needs a (possibly refreshed) access token. */
+  private async run<T>(
+    operation: () => T,
+    auth?: GoogleCredential,
+  ): Promise<T> {
+    if (auth !== undefined && typeof auth !== 'string') await auth.token();
+    if (this.failure) throw this.failure;
+    return operation();
   }
 }

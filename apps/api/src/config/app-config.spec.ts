@@ -75,7 +75,10 @@ describe('loadConfig', () => {
       loadConfig({ NODE_ENV: 'test', WEB_URL: 'http://127.0.0.1:3040' }).webUrl,
     ).toBe('http://127.0.0.1:3040');
     expect(() =>
-      loadConfig({ NODE_ENV: 'development', WEB_URL: 'http://cal.example.com' }),
+      loadConfig({
+        NODE_ENV: 'development',
+        WEB_URL: 'http://cal.example.com',
+      }),
     ).toThrow('WEB_URL must use https://, or http:// on localhost');
   });
 
@@ -85,7 +88,10 @@ describe('loadConfig', () => {
         .betterAuthUrl,
     ).toBe('https://cal.example.com');
     expect(() =>
-      loadConfig({ ...production, BETTER_AUTH_URL: 'https://auth.example.com' }),
+      loadConfig({
+        ...production,
+        BETTER_AUTH_URL: 'https://auth.example.com',
+      }),
     ).toThrow('BETTER_AUTH_URL must equal WEB_URL');
   });
 

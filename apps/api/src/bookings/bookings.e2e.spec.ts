@@ -6,7 +6,8 @@ import {
   FAKE_GOOGLE_EMAIL,
   type FakeGoogleClient,
 } from '../google/fake-google-client';
-import { GoogleApiError } from '../google/google-client';
+import { GoogleApiError, googleEventId } from '../google/google-client';
+import { GoogleService } from '../google/google.service';
 import { connectGoogle, fakeGoogle } from '../google/google.testing';
 import {
   createTestApp,
@@ -79,7 +80,13 @@ describe('public booking flow (e2e, fake Google)', () => {
   }
 
   beforeAll(async () => {
-    t = await createTestApp({ env: { GOOGLE_MODE: 'fake' } });
+    t = await createTestApp({
+      env: {
+        GOOGLE_MODE: 'fake',
+        BOOKING_LIMIT_PER_ATTENDEE: '100',
+        BOOKING_LIMIT_PER_HOUR: '1000',
+      },
+    });
     fake = fakeGoogle(t);
     host = await signUpUser(t, { name: 'Grace Host', timeZone: TZ });
     other = await signUpUser(t, { name: 'Other Host', timeZone: TZ });
@@ -166,6 +173,10 @@ describe('public booking flow (e2e, fake Google)', () => {
     expect(badDate.status).toBe(400);
   });
 
+  /** Direct changes to the fake bypass VibeCal, so drop the free/busy cache. */
+  const invalidateBusy = (user: TestUser = host) =>
+    t.app.get(GoogleService).invalidateBusy(user.id);
+
   it('slots are the working hours minus Google busy time on conflict calendars', async () => {
     const free = await slots();
     expect(free).toHaveLength(16);
@@ -181,11 +192,13 @@ describe('public booking flow (e2e, fake Google)', () => {
         end: Date.parse(free[5]) + 30 * 60_000,
       },
     );
+    invalidateBusy();
     const now = await slots();
     expect(now).toHaveLength(15);
     expect(now).not.toContain(free[2]);
     expect(now).toContain(free[5]);
     fake.busy.length = 0;
+    invalidateBusy();
   });
 
   it('authenticated GET /v1/slots matches the public slots', async () => {
@@ -244,9 +257,10 @@ describe('public booking flow (e2e, fake Google)', () => {
     expect(events[0]).toMatchObject({
       calendarId: FAKE_GOOGLE_EMAIL,
       summary: '30 Minute Meeting – Ada Lovelace',
-      description: `About the engine\n\nManage booking: ${t.config.webUrl}/booking/${booked.uid}`,
+      description: `Booked with VibeCal.\n\nManage booking: ${t.config.webUrl}/booking/${booked.uid}`,
       timeZone: TZ,
       attendee: { email: 'ada@example.com', name: 'Ada Lovelace' },
+      id: googleEventId(booked.uid),
       requestId: booked.uid,
       meetUrl: res.body.meetUrl,
     });
@@ -297,7 +311,8 @@ describe('public booking flow (e2e, fake Google)', () => {
         title: '30 Minute Meeting',
       },
       meetUrl: expect.stringContaining('https://meet.google.com/fake-'),
-      googleEventId: expect.stringMatching(/^fake/),
+      googleEventId: googleEventId(booked.uid),
+      googleSyncPending: false,
       cancellationReason: '',
       cancelledBy: null,
       rescheduleCount: 0,
@@ -372,11 +387,15 @@ describe('public booking flow (e2e, fake Google)', () => {
       .spyOn(fake, 'insertEvent')
       .mockRejectedValueOnce(new GoogleApiError(500, 'backendError'));
     const count = t.database.db.select().from(bookings).all().length;
+    const deleted = fake.deletedEventIds.length;
     const res = await book(start);
+    const attempted = spy.mock.calls[0]?.[2];
     spy.mockRestore();
     expect(res.status).toBe(503);
     expect(res.body.error).toBe('calendar_unavailable');
     expect(t.database.db.select().from(bookings).all()).toHaveLength(count);
+    expect(attempted?.id).toMatch(/^vc[0-9a-f]{64}$/);
+    expect(fake.deletedEventIds.slice(deleted)).toEqual([attempted?.id]);
   });
 
   it('reschedules: same row and Google event, new time, count + 1', async () => {
@@ -421,10 +440,12 @@ describe('public booking flow (e2e, fake Google)', () => {
     const res = await book(free[0], { rescheduleUid: booked.uid });
     expect(res.status).toBe(201);
     const recreated = [...fake.events.values()].find(
-      (e) => e.requestId === booked.uid,
+      (e) => e.requestId === `${booked.uid}-r2`,
     )!;
+    expect(recreated.id).toBe(googleEventId(`${booked.uid}-r2`));
     expect(recreated.id).not.toBe(event.id);
     expect(recreated.start.toISOString()).toBe(free[0]);
+    expect(res.body.meetUrl).toBe(recreated.meetUrl);
     booked = res.body;
   });
 
@@ -442,8 +463,8 @@ describe('public booking flow (e2e, fake Google)', () => {
   });
 
   it('the attendee cancels: Google event deleted, booking cancelled, slot free', async () => {
-    const event = [...fake.events.values()].find(
-      (e) => e.requestId === booked.uid,
+    const event = [...fake.events.values()].find((e) =>
+      e.requestId.startsWith(booked.uid),
     )!;
     const res = await pub()
       .post(`/api/v1/public/bookings/${booked.uid}/cancel`)
@@ -638,6 +659,7 @@ describe('public booking flow (e2e, fake Google)', () => {
       .set({ expiresAt: new Date(Date.now() - 1000).toISOString() })
       .where(eq(googleConnections.userId, other.id))
       .run();
+    invalidateBusy(other);
     fake.invalidGrant = true;
     try {
       const res = await pub()
