@@ -222,7 +222,7 @@ Plain ESM, zero runtime dependencies, Node >= 22. Mirror `~/Coding/vibe-crm/apps
 
 ## 10. Configuration
 
-API env: `NODE_ENV`, `HOST` (default `0.0.0.0`, dev `localhost`), `PORT` (3140), `DATABASE_PATH`, `WEB_URL`, `BETTER_AUTH_SECRET` (≥ 32 chars), `BETTER_AUTH_URL` (= `WEB_URL`), `ENCRYPTION_KEY` (32 bytes base64), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_DISABLE_SIGNUP`. Startup fails fast with a clear message when a required value is missing in production.
+API env: `NODE_ENV`, `HOST` (default `0.0.0.0`, dev `localhost`), `PORT` (3140), `DATABASE_PATH`, `WEB_URL`, `BETTER_AUTH_SECRET` (≥ 32 chars), `BETTER_AUTH_URL` (= `WEB_URL`), `ENCRYPTION_KEY` (32 bytes base64), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_DISABLE_SIGNUP`, `GOOGLE_MODE` (`http` default | `fake`; `fake` = in-memory Google client for local development and tests: empty free/busy except fake bookings, events get `https://meet.google.com/fake-xxxx-xxx` links, OAuth connect completes instantly with `fake@example.com`; the API refuses to start with `fake` unless `NODE_ENV` is `development` or `test`). Startup fails fast with a clear message when a required value is missing in production.
 
 Web env: `API_URL` (build + runtime, internal), `NEXT_PUBLIC_WEB_URL` (build), optional `NEXT_PUBLIC_IMPRINT_URL`, `NEXT_PUBLIC_PRIVACY_URL`, `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID`.
 
