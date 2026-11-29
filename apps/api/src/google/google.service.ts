@@ -134,9 +134,8 @@ export class GoogleService {
 
     const state = query.state ? verifyState(query.state, this.stateKey) : null;
     if (!state) return fail('invalid_state');
-    if (sessionUserId !== null && sessionUserId !== state.userId) {
-      return fail('session_mismatch');
-    }
+    if (sessionUserId === null) return fail('sign_in_required');
+    if (sessionUserId !== state.userId) return fail('session_mismatch');
     if (query.error) {
       return fail(
         query.error === 'access_denied' ? 'access_denied' : 'oauth_error',

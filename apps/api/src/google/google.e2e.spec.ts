@@ -77,7 +77,8 @@ describe('Google connection (e2e, fake Google)', () => {
     const state = new URL(`http://x${path}`).searchParams.get('state')!;
     const denied = await request(t.server)
       .get('/api/v1/google/callback')
-      .query({ error: 'access_denied', state });
+      .query({ error: 'access_denied', state })
+      .set('Cookie', host.cookie);
     expect(denied.headers.location).toContain('reason=access_denied');
 
     const status = await request(t.server)
@@ -135,12 +136,16 @@ describe('Google connection (e2e, fake Google)', () => {
     expect(row.refreshTokenEnc).not.toContain('fake-refresh');
   });
 
-  it('works without a session cookie (CLI opens the URL in a browser)', async () => {
+  it('rejects a callback without a session, so a connect link cannot be planted on someone else', async () => {
     const other = await signUpUser(t);
     const res = await request(t.server).get(await connectPath(t, other));
     expect(res.headers.location).toBe(
-      `${t.config.webUrl}/settings?google=connected`,
+      `${t.config.webUrl}/settings?google=error&reason=sign_in_required`,
     );
+    const status = await request(t.server)
+      .get('/api/v1/google')
+      .set('Cookie', other.cookie);
+    expect(status.body.connected).toBe(false);
   });
 
   it('updates the target and the conflict calendars', async () => {
