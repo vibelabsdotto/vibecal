@@ -8,9 +8,9 @@ It is an independent VibeLabs rewrite derived from [Cal.diy](https://github.com/
 
 ## 0. Scope
 
-In: users (hosts), email/password sign-in, Google Calendar connection (one Google account per user), event types, availability schedules with date overrides, public booking pages, bookings with Google Meet, cancel and reschedule by invitee and host, API tokens, agent CLI, Docker Compose deploy.
+In: users (hosts) with roles `admin|user`, email/password and Google sign-in, admin-managed users and registration, Google Calendar connection (one Google account per user), event types, availability schedules with date overrides, public booking pages, bookings with Google Meet, cancel and reschedule by invitee and host, API tokens, agent CLI, Docker Compose deploy.
 
-Out (v1 non-goals): teams, round robin, workflows, webhooks, payments, other calendars or video apps, custom booking questions, emails sent by VibeCal itself (Google sends invites, updates and cancellations), SMS, embeds SDK, routing forms, organizations, SSO.
+Out (v1 non-goals): teams, round robin, workflows, webhooks, payments, other calendars or video apps, custom booking questions, emails sent by VibeCal itself (Google sends invites, updates and cancellations), SMS, embeds SDK, routing forms, organizations, SSO beyond Google sign-in.
 
 ## 1. Repository layout
 
@@ -42,7 +42,10 @@ Security headers: `X-Frame-Options: DENY` everywhere except public booking pages
 ## 3. Auth
 
 - Better Auth email + password, cookie sessions, `baseURL = BETTER_AUTH_URL` (= `WEB_URL`), `trustedOrigins = [WEB_URL]`.
-- Sign-up: always allowed while the instance has zero users. After that only if `AUTH_DISABLE_SIGNUP` is not `true` (prod: `true`).
+- Google sign-in: Better Auth `socialProviders.google`, enabled only when `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are set (same OAuth client as the calendar connection), scopes `openid email profile` only, `prompt=select_account`. Callback `${BETTER_AUTH_URL}/api/auth/callback/google` (Better Auth default). Google sign-in never connects the calendar; that stays the separate connection of §6. OAuth tokens of the sign-in account are stored encrypted by Better Auth (`account.encryptOAuthTokens`) and not used.
+- Account linking: `account.accountLinking` with `trustedProviders: ['google']` and `requireLocalEmailVerified: false`, so a Google sign-in whose email equals an existing user's email (case-insensitive) links to that user automatically. A signed-in user links Google explicitly with Better Auth `linkSocial` (the Google email must equal the account email) and unlinks it with `DELETE /v1/me/sign-in-methods/google`, which is refused (`409`) when the user has no password.
+- Sign-up gate (instance setting `signupOpen`, §4 `instance_settings`): applies to email sign-up and to a Google sign-in of an unknown email (= new account). The very first user of an empty instance can always register. Closed → email sign-up answers `403 {code: "SIGNUP_DISABLED"}`; a Google sign-up redirects to `${WEB_URL}/sign-in?error=SIGNUP_DISABLED`. Admins create accounts regardless of the gate (`POST /v1/admin/users`). The gate is checked in `databaseHooks.user.create.before`; only the admin create path bypasses it, explicitly.
+- Roles: `user.role` is `admin|user`. `databaseHooks.user.create.after` promotes the new user to `admin` with one atomic `UPDATE … WHERE NOT EXISTS (admin)`, so the first user ever created becomes admin even under concurrent sign-ups. At least one admin always remains: demoting or deleting the last admin → `409 conflict`. Admin routes (`/v1/admin/*`) accept the session or API token of an admin; anyone else → `403 forbidden`.
 - On user creation: `databaseHooks.user.create.before` sets `username` (NOT NULL, so it must exist at insert; from email local part, slugified `[a-z0-9-]`, 3–40 chars, numeric suffix on collision, never a reserved name); `databaseHooks.user.create.after` creates default schedule "Working hours" Mon–Fri 09:00–17:00 in the user's `timeZone` (from sign-up payload, default `Europe/Berlin`), create default event type `30min` ("30 Minute Meeting", 30 min).
 - Reserved usernames: `api`, `booking`, `sign-in`, `sign-up`, `settings`, `bookings`, `event-types`, `availability`, `_next`, `static`, `public`, `health`, `admin`, `login`, `logout`, `v1`, `favicon.ico`, `robots.txt`, `sitemap.xml`.
 - API tokens: format `vcal_<48 hex>`, stored as SHA-256 hex hash, `prefix` = first 12 chars, sent as `Authorization: Bearer <token>`. A token acts as its owning user. Session OR token is accepted on every authenticated route.
@@ -54,7 +57,13 @@ drizzle + better-sqlite3. File `DATABASE_PATH` (prod `/data/vibecal.sqlite`, loc
 
 ### Better Auth tables `user`, `session`, `account`, `verification`
 
-`user` additional fields: `username` TEXT UNIQUE NOT NULL, `time_zone` TEXT NOT NULL DEFAULT `'Europe/Berlin'` (IANA), `locale` TEXT NOT NULL DEFAULT `'de'` (`de|en`), `time_format` INTEGER NOT NULL DEFAULT `24` (`12|24`), `week_start` INTEGER NOT NULL DEFAULT `1` (0=Sunday, 1=Monday).
+`user` additional fields: `role` TEXT NOT NULL DEFAULT `'user'` (`admin|user`), `username` TEXT UNIQUE NOT NULL, `time_zone` TEXT NOT NULL DEFAULT `'Europe/Berlin'` (IANA), `locale` TEXT NOT NULL DEFAULT `'de'` (`de|en`), `time_format` INTEGER NOT NULL DEFAULT `24` (`12|24`), `week_start` INTEGER NOT NULL DEFAULT `1` (0=Sunday, 1=Monday).
+
+Migration `0002_admin_roles` adds `role` and, on a database that has users but no admin, makes the earliest-created user (`created_at`, then `id`) `admin`.
+
+### `instance_settings`
+
+Singleton: `id` INTEGER PK (always `1`, CHECK), `signup_open` INTEGER (boolean) NOT NULL, `updated_at` TEXT NOT NULL. Without a row, `signupOpen` = `AUTH_DISABLE_SIGNUP !== 'true'`; the first `PATCH /v1/admin/settings` writes the row, after which the env value no longer matters.
 
 ### `google_connections`
 
@@ -116,12 +125,16 @@ Plain `fetch` against Google REST (no `googleapis` package): a small client `app
 
 ## 7. REST API (`/api/v1`)
 
-JSON, camelCase. Errors: `{ "error": "<code>", "message": "<human text>", "details"?: any }` with codes `bad_request` (400, validation; `details` = field errors), `captcha_failed` (400, Turnstile check failed), `unauthorized` (401), `not_found` (404), `conflict` (409), `slot_unavailable` (409), `calendar_not_connected` (409), `calendar_unavailable` (503), `rate_limited` (429, per-IP request limit), `booking_limit` (429, per-host booking limit).
+JSON, camelCase. Errors: `{ "error": "<code>", "message": "<human text>", "details"?: any }` with codes `bad_request` (400, validation; `details` = field errors), `captcha_failed` (400, Turnstile check failed), `unauthorized` (401), `forbidden` (403, not an admin), `not_found` (404), `conflict` (409), `slot_unavailable` (409), `calendar_not_connected` (409), `calendar_unavailable` (503), `rate_limited` (429, per-IP request limit), `booking_limit` (429, per-host booking limit).
 
 ### Shapes
 
 ```ts
-User        { id, name, email, username, timeZone, locale: "de"|"en", timeFormat: 12|24, weekStart: 0|1, googleConnected: boolean }
+User        { id, name, email, username, role: "admin"|"user", timeZone, locale: "de"|"en", timeFormat: 12|24, weekStart: 0|1, googleConnected: boolean }
+SignInMethods { password: boolean, google: { available: boolean, linked: boolean, email: string|null } }
+AdminUser   { id, name, email, username, role: "admin"|"user", createdAt, hasPassword: boolean, googleSignInLinked: boolean,
+              calendarConnected: boolean, upcomingBookings: number }
+InstanceSettings { signupOpen: boolean }
 EventType   { id, slug, title, description, durationMinutes, slotIntervalMinutes: number|null, bufferBeforeMinutes, bufferAfterMinutes,
               minimumNoticeMinutes, bookingWindowDays, scheduleId: string|null, hidden, position, bookingUrl, createdAt, updatedAt }
 Schedule    { id, name, timeZone, isDefault, rules: {weekday, start: "HH:MM", end: "HH:MM"}[],
@@ -134,6 +147,7 @@ GoogleStatus{ connected: boolean, status: "active"|"invalid"|null, email: string
               calendars: {id, summary, primary, accessRole, checkConflicts}[] }
 ApiToken    { id, name, prefix, createdAt, lastUsedAt }
 ```
+`googleConnected` / `calendarConnected` = active Google Calendar connection (§6), independent of Google sign-in. `SignInMethods.google.available` = Google sign-in is configured; `email` comes from the linked account's id token. `upcomingBookings` = accepted bookings that have not ended.
 `bookingUrl` = `${WEB_URL}/{username}/{slug}`, `manageUrl` = `${WEB_URL}/booking/{uid}`. `end: "24:00"` is allowed in rules.
 
 ### Authenticated (session or Bearer token)
@@ -142,6 +156,8 @@ ApiToken    { id, name, prefix, createdAt, lastUsedAt }
 | --- | --- | --- | --- |
 | GET | `/me` | | `User` |
 | PATCH | `/me` | `{name?, username?, timeZone?, locale?, timeFormat?, weekStart?}` | `User` (409 `conflict` on taken username, 400 on reserved) |
+| GET | `/me/sign-in-methods` | | `SignInMethods` |
+| DELETE | `/me/sign-in-methods/google` | | `SignInMethods` (409 `conflict` without a password; unlinking an unlinked Google is a no-op) |
 | GET | `/event-types` | | `{items: EventType[]}` ordered by position, createdAt |
 | POST | `/event-types` | `{title, slug?, durationMinutes, …}` (slug from title if absent) | `201 EventType` |
 | GET / PATCH / DELETE | `/event-types/:id` | partial fields | `EventType` / `204` |
@@ -161,10 +177,22 @@ ApiToken    { id, name, prefix, createdAt, lastUsedAt }
 | POST | `/tokens` | `{name}` | `201 {token: string, item: ApiToken}` (plaintext only here) |
 | DELETE | `/tokens/:id` | | `204` |
 
+### Admin (session or Bearer token of an `admin`; others `403 forbidden`)
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/admin/users` | | `{items: AdminUser[]}` ordered by createdAt |
+| POST | `/admin/users` | `{name, email, role?: "admin"\|"user" (default user), password?}` (name 1–120, password 8–128) | `201 AdminUser` (409 `conflict` on a taken email). Works while sign-up is closed; creates username, default schedule and event type through the same Better Auth create hooks as sign-up, in the creating admin's time zone and locale. Without `password` the person signs in with Google using that email (linked automatically). |
+| PATCH | `/admin/users/:id` | `{name?, role?}` | `AdminUser` (409 when demoting the last admin) |
+| DELETE | `/admin/users/:id` | | `204` (409 for the own account or the last admin). Revokes the user's Google Calendar token best-effort (like `DELETE /google`), then deletes the user; all their data cascades. |
+| GET | `/admin/settings` | | `InstanceSettings` |
+| PATCH | `/admin/settings` | `{signupOpen: boolean}` | `InstanceSettings` |
+
 ### Public (no auth, rate-limited per IP: bookings 10/min, everything else 120/min)
 
 | Method | Path | Response |
 | --- | --- | --- |
+| GET | `/public/instance` | `{googleSignIn: boolean, signupOpen: boolean}` (`signupOpen` is `true` on an empty instance) |
 | GET | `/public/users/:username` | `{user: {name, username, timeZone, locale, available: boolean}, eventTypes: {slug, title, description, durationMinutes}[]}` (hidden types excluded; `available=false` if Google not connected/invalid) |
 | GET | `/public/users/:username/event-types/:slug` | `{user: {...}, eventType: {slug, title, description, durationMinutes, bookingWindowDays}}` (hidden types are reachable by direct link) |
 | GET | `/public/users/:username/event-types/:slug/slots` | query `from`, `to`, `timeZone`, `rescheduleUid?` → `SlotsResult` |
@@ -184,14 +212,15 @@ i18n: `de` and `en` dictionaries split per area (`src/i18n/{de,en}/{common,dashb
 
 Pages:
 
-- `/sign-in`, `/sign-up` (name, email, password, time zone auto-detected from the browser).
+- `/sign-in`, `/sign-up` (name, email, password, time zone auto-detected from the browser). Both read `GET /v1/public/instance`: "Continue with Google" only when `googleSignIn`; while sign-up is closed `/sign-up` explains that and `/sign-in` hides its sign-up link. `/sign-in?error=SIGNUP_DISABLED` says there is no account for this Google email and to ask an admin; other `error` values show a generic Google sign-in error.
 - `/` → `/bookings` when signed in, else `/sign-in`.
-- App shell (sidebar: Bookings, Event types, Availability, Settings; user menu; mobile bottom nav):
+- App shell (sidebar: Bookings, Event types, Availability, Settings, and Admin for admins; user menu; mobile bottom nav, Admin reachable via "More"):
   - `/bookings` tabs Upcoming / Past / Cancelled. Rows grouped by day: time range, title, attendee, Meet link, cancel (dialog with reason).
   - `/event-types` list (title, duration, slug URL with copy button, hidden toggle), create dialog; `/event-types/[id]` editor (title, slug, description, duration, schedule, advanced: interval, buffers, minimum notice, booking window, hidden), delete.
   - `/availability` schedules list; `/availability/[id]` weekly editor (per weekday toggle + intervals, add/remove interval, copy to other days), time zone select, date overrides (calendar picker → unavailable or custom hours), set as default.
-  - `/settings` profile (name, username with public URL preview, time zone, language, 12/24 h, week start), Google Calendar (connect button, connected account, target calendar select, conflict calendars checkboxes, reconnect when invalid, disconnect), API tokens (create shows token once with copy, list, revoke).
-  - Empty states and an onboarding banner on `/bookings` and `/event-types` while Google is not connected.
+  - `/settings` profile (name, username with public URL preview, time zone, language, 12/24 h, week start), Sign-in methods (password yes/no, Google sign-in linked with its email, "Link Google" via `linkSocial`, "Unlink" only while a password exists), Google Calendar (connect button, connected account, target calendar select, conflict calendars checkboxes, reconnect when invalid, disconnect), API tokens (create shows token once with copy, list, revoke).
+  - `/admin` (admins only, guarded server-side; others get the 404 page): users table (mobile: cards) with name, email, username, role, created, password / Google sign-in, calendar connected, upcoming bookings; "Create user" dialog (name, email, role, optional password with the hint that without one the person signs in with Google); role change; delete with confirmation; switch "Allow public registration" with explanation.
+  - Empty states and an onboarding banner on `/bookings` and `/event-types` while Google Calendar is not connected (also right after a Google sign-in, which does not connect the calendar).
 - Public:
   - `/[username]` profile: avatar initials, name, list of event types (cards with title, duration, description excerpt).
   - `/[username]/[slug]` booker, modeled on the Cal.diy booker (`packages/features/bookings/Booker`): left panel (host, title, duration, "Google Meet", description, time zone select), month calendar (available days marked, prev/next month, respects week start), slot column for the selected day (12/24 h toggle). Selecting a slot shows the form step (name, email, notes, honeypot) with a summary and back button. Success state = redirect to `/booking/[uid]`. Reschedule mode via `?rescheduleUid=` (banner "Rescheduling …"). Desktop: three columns; mobile: stacked steps.
@@ -219,12 +248,13 @@ Plain ESM, zero runtime dependencies, Node >= 22. Mirror `~/Coding/vibe-crm/apps
   - `bookings list [--status upcoming|past|cancelled] [--limit] [--all]`, `bookings get <id|uid>`, `bookings cancel <id> [--reason]`, `bookings create --event <slug> --start <ISO> --name <n> --email <e> [--notes] [--timezone]` (uses the public booking endpoint with the own username), `bookings reschedule <uid> --start <ISO>`
   - `google status`, `google connect` (prints the OAuth URL), `google calendars`, `google set [--target <calendarId>] [--conflicts id1,id2]`, `google sync`, `google disconnect --yes`
   - `tokens list`, `tokens create --name <n>` (prints token once), `tokens revoke <id> --yes`
+  - `admin users list`, `admin users create --name <n> --email <e> [--role admin|user] [--password-stdin]`, `admin users update <id|email> [--name] [--role admin|user]`, `admin users delete <id|email> --yes`, `admin settings get`, `admin settings set --signup open|closed` (admin token required)
   - `help [command]`, `commands --json` (machine-readable command spec for agents)
 - `apps/cli/README.md` documents every command; `npm run check` validates syntax and runs `node --test`.
 
 ## 10. Configuration
 
-API env: `NODE_ENV`, `HOST` (default `0.0.0.0`, dev `localhost`), `PORT` (3140), `DATABASE_PATH`, `WEB_URL`, `BETTER_AUTH_SECRET` (≥ 32 chars), `BETTER_AUTH_URL` (= `WEB_URL`), `ENCRYPTION_KEY` (32 bytes base64), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_DISABLE_SIGNUP`, `CLIENT_IP_HEADER` (optional, lower-cased header name such as `cf-connecting-ip` or `x-real-ip`; default: rightmost untrusted `X-Forwarded-For` hop from Express `trust proxy` = loopback/link-local/private), `BOOKING_LIMIT_PER_ATTENDEE` (default 3), `BOOKING_LIMIT_PER_HOUR` (default 20), `BOOKING_RESCHEDULE_LIMIT` (default 3), `TURNSTILE_SECRET_KEY` (optional), `GOOGLE_MODE` (`http` default | `fake`; `fake` = in-memory Google client for local development and tests: empty free/busy except fake bookings, events get `https://meet.google.com/fake-xxxx-xxx` links, OAuth connect completes instantly with `fake@example.com`; the API refuses to start with `fake` unless `NODE_ENV` is `development` or `test`). Startup fails fast with a clear message when a required value is missing in production. `WEB_URL` must be `https://` in production (`http://` only on `localhost`/`127.0.0.1`/`[::1]` outside production), and `BETTER_AUTH_URL` must equal `WEB_URL`.
+API env: `NODE_ENV`, `HOST` (default `0.0.0.0`, dev `localhost`), `PORT` (3140), `DATABASE_PATH`, `WEB_URL`, `BETTER_AUTH_SECRET` (≥ 32 chars), `BETTER_AUTH_URL` (= `WEB_URL`), `ENCRYPTION_KEY` (32 bytes base64), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_DISABLE_SIGNUP` (only the initial value of the `signupOpen` instance setting while no `instance_settings` row exists; `true` = closed), `CLIENT_IP_HEADER` (optional, lower-cased header name such as `cf-connecting-ip` or `x-real-ip`; default: rightmost untrusted `X-Forwarded-For` hop from Express `trust proxy` = loopback/link-local/private), `BOOKING_LIMIT_PER_ATTENDEE` (default 3), `BOOKING_LIMIT_PER_HOUR` (default 20), `BOOKING_RESCHEDULE_LIMIT` (default 3), `TURNSTILE_SECRET_KEY` (optional), `GOOGLE_MODE` (`http` default | `fake`; `fake` = in-memory Google client for local development and tests: empty free/busy except fake bookings, events get `https://meet.google.com/fake-xxxx-xxx` links, OAuth connect completes instantly with `fake@example.com`; the API refuses to start with `fake` unless `NODE_ENV` is `development` or `test`). Startup fails fast with a clear message when a required value is missing in production. `WEB_URL` must be `https://` in production (`http://` only on `localhost`/`127.0.0.1`/`[::1]` outside production), and `BETTER_AUTH_URL` must equal `WEB_URL`.
 
 Client IP: one rule for every per-IP limit. The API resolves the IP once per request (from `CLIENT_IP_HEADER` if set and a valid IP, else Express `req.ip`) into the request header `x-vibecal-client-ip`, overwriting any client value; the Nest throttler, Better Auth (`advanced.ipAddress.ipAddressHeaders`) and the Turnstile check read only that. The web's server-side API client forwards the same header (`CLIENT_IP_HEADER`, else `X-Forwarded-For`).
 
@@ -240,7 +270,7 @@ Production: Coolify (Docker Compose build pack), domain `https://cal.vibelabs.to
 
 ## 12. Quality gates
 
-Root scripts: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` across all three apps. Required tests: slot engine (DST in `Europe/Berlin` on 2026-03-29 and 2026-10-25, overrides, buffers, minimum notice, booking window, display time zone grouping, interval stepping), crypto round trip, Google client with mocked fetch (create with Meet, pending conference poll, refresh, invalid_grant), booking service (double-booking rejected, reschedule, cancel, tenant isolation), API e2e with supertest for auth + tokens + event types + schedules + public flow (Google mocked), CLI argument parsing and output.
+Root scripts: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` across all three apps. Required tests: admin roles and sign-up gate (first user admin, gate open/closed, admin create while closed, 403 for non-admins, last-admin protection, delete cascade, migration promotion, Google sign-up gate and linking with mocked Google token endpoint), slot engine (DST in `Europe/Berlin` on 2026-03-29 and 2026-10-25, overrides, buffers, minimum notice, booking window, display time zone grouping, interval stepping), crypto round trip, Google client with mocked fetch (create with Meet, pending conference poll, refresh, invalid_grant), booking service (double-booking rejected, reschedule, cancel, tenant isolation), API e2e with supertest for auth + tokens + event types + schedules + public flow (Google mocked), CLI argument parsing and output.
 
 ## 13. Decisions made during implementation
 
@@ -282,8 +312,9 @@ Ambiguities resolved while building v1. They are as binding as the sections abov
 
 ### CLI
 
-- Commands that wrap a `204` print `{"deleted":true,"id":"…"}` (event types, schedules), `{"revoked":true,"id":"…"}` (tokens) and `{"disconnected":true}` (Google) with `--json`.
+- Commands that wrap a `204` print `{"deleted":true,"id":"…"}` (event types, schedules, admin users), `{"revoked":true,"id":"…"}` (tokens) and `{"disconnected":true}` (Google) with `--json`.
 - `--start` accepts ISO-8601 with offset (`…Z`, `…+01:00`) or a local `YYYY-MM-DDTHH:MM`, interpreted in `--timezone` (default: the profile time zone).
 - `--from` / `--to` accept `YYYY-MM-DD`, `today`, `tomorrow` and `+N` (days from today in the user's time zone).
 - `default` works wherever a schedule id is expected.
-- Destructive commands (`event-types delete`, `schedules delete`, `bookings cancel`, `google disconnect`, `tokens revoke`) need `--yes` when stdin/stderr is not a TTY; without it they exit `2` before sending any request.
+- `admin users update|delete` accept an id or an email (case-insensitive, resolved via `admin users list`). Passwords are only read from stdin (`--password-stdin`), never from a flag.
+- Destructive commands (`event-types delete`, `schedules delete`, `bookings cancel`, `google disconnect`, `tokens revoke`, `admin users delete`) need `--yes` when stdin/stderr is not a TTY; without it they exit `2` before sending any request.
