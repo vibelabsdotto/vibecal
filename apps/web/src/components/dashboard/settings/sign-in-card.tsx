@@ -3,7 +3,6 @@
 import { KeyRound, Link2, Unlink } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -85,7 +84,6 @@ export function SignInCard({ initial, result }: { initial: SignInMethods | null;
                   <span className="text-sm text-muted-foreground">{methods.password ? copy.passwordSet : copy.passwordNone}</span>
                 </div>
               </div>
-              {methods.password && <Badge variant="secondary">{copy.passwordSet}</Badge>}
             </div>
             <Separator />
             <div className="flex flex-wrap items-center justify-between gap-3">

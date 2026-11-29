@@ -19,7 +19,7 @@ import type { AdminUser, InstanceSettings, Role, User } from "@/lib/types";
 import { ConfirmDialog } from "../confirm-dialog";
 import { fieldErrors } from "../format";
 import { LoadError } from "../load-error";
-import { toastError, toastSuccess } from "../notify";
+import { toastError, toastFailure, toastSuccess } from "../notify";
 import { OptionSelect } from "../option-select";
 
 type Props = {
@@ -102,7 +102,8 @@ function UsersCard({ user, initial, googleSignIn }: { user: User; initial: Admin
       setUsers((current) => current?.map((row) => (row.id === updated.id ? updated : row)) ?? null);
       toastSuccess(copy.roleChanged);
     } catch (error) {
-      toastError(error, t);
+      if (error instanceof ApiError && error.code === "conflict") toastFailure(t.dashboard.shared.requestFailed, copy.lastAdmin);
+      else toastError(error, t);
     } finally {
       setSavingRole(null);
     }

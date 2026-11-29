@@ -338,6 +338,7 @@ export const dashboard: DashboardDictionary = {
       you: "You",
       roleLabel: (name: string) => `Role of ${name}`,
       roleChanged: "Role changed",
+      lastAdmin: "At least one admin must remain. Make someone else admin first.",
       deleteLabel: (name: string) => `Delete ${name}`,
       deleteTitle: "Delete account?",
       deleteDescription: (name: string, email: string) =>

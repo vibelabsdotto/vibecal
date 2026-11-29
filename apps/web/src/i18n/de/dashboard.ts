@@ -337,6 +337,7 @@ export const dashboard = {
       you: "Du",
       roleLabel: (name: string) => `Rolle von ${name}`,
       roleChanged: "Rolle geändert",
+      lastAdmin: "Mindestens ein:e Admin muss bleiben. Mach zuerst jemand anderen zum Admin.",
       deleteLabel: (name: string) => `${name} löschen`,
       deleteTitle: "Konto löschen?",
       deleteDescription: (name: string, email: string) =>
