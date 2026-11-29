@@ -83,7 +83,7 @@ Tokens are encrypted with AES-256-GCM using `ENCRYPTION_KEY` (32 bytes, base64).
 
 ### `bookings`
 
-`id` PK, `uid` TEXT UNIQUE NOT NULL (32 chars base64url random, public handle), `user_id` NOT NULL → `user(id)` CASCADE, `event_type_id` NULL → `event_types(id)` SET NULL, `title` TEXT NOT NULL, `start_time` TEXT NOT NULL, `end_time` TEXT NOT NULL, `attendee_name` TEXT NOT NULL (max 120), `attendee_email` TEXT NOT NULL, `attendee_time_zone` TEXT NOT NULL, `attendee_locale` TEXT NOT NULL DEFAULT `'de'`, `notes` TEXT NOT NULL DEFAULT `''` (max 2000), `status` TEXT NOT NULL DEFAULT `'accepted'` (`accepted|cancelled`), `google_calendar_id` TEXT NULL, `google_event_id` TEXT NULL, `meet_url` TEXT NULL, `cancellation_reason` TEXT NOT NULL DEFAULT `''`, `cancelled_by` TEXT NULL (`host|attendee`), `reschedule_count` INTEGER NOT NULL DEFAULT 0, `created_at`, `updated_at`. Index (`user_id`,`start_time`).
+`id` PK, `uid` TEXT UNIQUE NOT NULL (32 chars base64url random, public handle), `user_id` NOT NULL → `user(id)` CASCADE, `event_type_id` NULL → `event_types(id)` SET NULL, `title` TEXT NOT NULL, `start_time` TEXT NOT NULL, `end_time` TEXT NOT NULL, `attendee_name` TEXT NOT NULL (max 120), `attendee_email` TEXT NOT NULL, `attendee_time_zone` TEXT NOT NULL, `attendee_locale` TEXT NOT NULL DEFAULT `'de'`, `notes` TEXT NOT NULL DEFAULT `''` (max 2000), `status` TEXT NOT NULL DEFAULT `'accepted'` (`accepted|cancelled`), `google_calendar_id` TEXT NULL, `google_event_id` TEXT NULL, `meet_url` TEXT NULL, `cancellation_reason` TEXT NOT NULL DEFAULT `''`, `cancelled_by` TEXT NULL (`host|attendee`), `reschedule_count` INTEGER NOT NULL DEFAULT 0, `google_sync_pending` INTEGER (boolean) NOT NULL DEFAULT 0, `created_at`, `updated_at`. Indexes (`user_id`,`start_time`), (`user_id`,`created_at`).
 
 ### `api_tokens`
 
@@ -94,8 +94,8 @@ Tokens are encrypted with AES-256-GCM using `ENCRYPTION_KEY` (32 bytes, base64).
 Pure module `apps/api/src/availability/slots.ts` (no I/O) plus unit tests. Port the semantics from Cal.diy `packages/features/schedules/lib/slots.ts` and `packages/features/availability/lib/getUserAvailability.ts`. Time-zone math with `@date-fns/tz` + `date-fns` v4 (or Luxon), DST-correct.
 
 1. Working intervals: for each local date of the schedule time zone in range, take the override rows of that date if any, else the rules of that weekday. Convert to UTC intervals.
-2. Busy intervals: Google `freeBusy` over all `check_conflicts` calendars (primary if none flagged) ∪ VibeCal `accepted` bookings of the user (excluding the booking being rescheduled).
-3. Candidate slots start at each working interval's start and step by `slot_interval_minutes ?? duration_minutes`; a slot `[s, s+duration]` must fit inside the interval.
+2. Busy intervals: Google `freeBusy` over all `check_conflicts` calendars (primary if none flagged) ∪ VibeCal `accepted` bookings of the user (excluding the booking being rescheduled), each widened by the `buffer_before`/`buffer_after` of its own event type.
+3. Candidate slots start at each working interval's start (per schedule-local date) and step by `slot_interval_minutes ?? duration_minutes`; a slot `[s, s+duration]` must fit inside the interval (or its seamless continuation on the next date).
 4. Drop a slot if `[s − buffer_before, s + duration + buffer_after]` overlaps any busy interval, if `s < now + minimum_notice`, or if `s > now + booking_window_days`.
 5. Result grouped by the local date of the **requested display time zone**; values are UTC ISO strings, ascending.
 
@@ -108,14 +108,15 @@ Plain `fetch` against Google REST (no `googleapis` package): a small client `app
 - OAuth: `POST /api/v1/google/connect` (auth) → `{url}`. Scopes `openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly`, `access_type=offline`, `prompt=consent`, `include_granted_scopes=true`. `state` = HMAC-signed (key derived from `BETTER_AUTH_SECRET`) `{userId, nonce, exp(10 min)}`.
 - Redirect URI: `${WEB_URL}/api/v1/google/callback` (public route; verifies state and requires a signed-in session of the same `userId`, otherwise `reason=sign_in_required` / `session_mismatch`, so a connect link cannot be planted on another person). Exchanges code, reads email from the id_token/userinfo, upserts `google_connections`, syncs `calendarList` into `google_calendars`, then `302 ${WEB_URL}/settings?google=connected` (or `?google=error&reason=<code>`).
 - Refresh the access token when it expires within 60 s. On `invalid_grant` set `status='invalid'`; public pages then say the host is unavailable and the dashboard shows "Reconnect".
-- Create booking: `POST calendars/{target}/events?conferenceDataVersion=1&sendUpdates=all` with `summary` = `"{eventType.title} – {attendeeName}"`, `description` = notes + `"\n\nManage booking: {WEB_URL}/booking/{uid}"`, `start/end` with `dateTime` (UTC) and `timeZone` = host time zone, `attendees` = `[{email, displayName}]`, `conferenceData.createRequest = {requestId: uid, conferenceSolutionKey: {type: "hangoutsMeet"}}`, `reminders.useDefault = true`. Take `hangoutLink` (fallback: video entry point). If the conference is still `pending`, poll `events.get` up to 3× with 500 ms delay.
+- Create booking: `POST calendars/{target}/events?conferenceDataVersion=1&sendUpdates=all` with `id` = `"vc" + hex(sha256(uid))` (deterministic, base32hex), `summary` = `"{eventType.title} – {attendeeName}"` (name without URLs, e-mail addresses, domains and line breaks; `Guest` if nothing is left; same value as `displayName`), `description` = `"Booked with VibeCal.\n\nManage booking: {WEB_URL}/booking/{uid}"` (the invitee's notes never go to Google), `start/end` with `dateTime` (UTC) and `timeZone` = host time zone, `attendees` = `[{email, displayName}]`, `conferenceData.createRequest = {requestId: uid, conferenceSolutionKey: {type: "hangoutsMeet"}}`, `reminders.useDefault = true`. Take `hangoutLink` (fallback: video entry point). If the conference is still `pending`, poll `events.get` up to 2× with 500 ms delay; a failing poll means "no Meet link yet", not a failed booking.
 - Reschedule: `PATCH` the same Google event (`start`, `end`, `sendUpdates=all`). Meet link stays.
+- Requests: per-request timeout 8 s; a `401` refreshes the access token and repeats only that request. The create `POST` is sent at most twice (network failure or 5xx); a `409` on it means an earlier attempt succeeded and is reconciled with `events.get` of the fixed id. Any failure after the insert may have reached Google deletes that event id best-effort (5 s) before `503 calendar_unavailable`. All Google calls of one booking write share an 18 s budget, well under the web proxy's 30 s.
 - Cancel: `DELETE` the event with `sendUpdates=all`. A 404/410 from Google counts as already deleted.
 - Disconnect: revoke the refresh token (`https://oauth2.googleapis.com/revoke`), delete the connection. Existing bookings stay.
 
 ## 7. REST API (`/api/v1`)
 
-JSON, camelCase. Errors: `{ "error": "<code>", "message": "<human text>", "details"?: any }` with codes `bad_request` (400, validation; `details` = field errors), `unauthorized` (401), `not_found` (404), `conflict` (409), `slot_unavailable` (409), `calendar_not_connected` (409), `calendar_unavailable` (503), `rate_limited` (429).
+JSON, camelCase. Errors: `{ "error": "<code>", "message": "<human text>", "details"?: any }` with codes `bad_request` (400, validation; `details` = field errors), `captcha_failed` (400, Turnstile check failed), `unauthorized` (401), `not_found` (404), `conflict` (409), `slot_unavailable` (409), `calendar_not_connected` (409), `calendar_unavailable` (503), `rate_limited` (429, per-IP request limit), `booking_limit` (429, per-host booking limit).
 
 ### Shapes
 
@@ -127,7 +128,7 @@ Schedule    { id, name, timeZone, isDefault, rules: {weekday, start: "HH:MM", en
               overrides: {date: "YYYY-MM-DD", start: "HH:MM"|null, end: "HH:MM"|null}[], createdAt, updatedAt }
 Booking     { id, uid, title, startTime, endTime, status: "accepted"|"cancelled", attendee: {name, email, timeZone, locale}, notes,
               eventType: {id, slug, title}|null, meetUrl: string|null, googleEventId: string|null, cancellationReason, cancelledBy,
-              rescheduleCount, manageUrl, createdAt, updatedAt }
+              rescheduleCount, googleSyncPending: boolean, manageUrl, createdAt, updatedAt }
 SlotsResult { timeZone, slots: Record<"YYYY-MM-DD", string[]> }
 GoogleStatus{ connected: boolean, status: "active"|"invalid"|null, email: string|null, targetCalendarId: string|null,
               calendars: {id, summary, primary, accessRole, checkConflicts}[] }
@@ -167,13 +168,13 @@ ApiToken    { id, name, prefix, createdAt, lastUsedAt }
 | GET | `/public/users/:username` | `{user: {name, username, timeZone, locale, available: boolean}, eventTypes: {slug, title, description, durationMinutes}[]}` (hidden types excluded; `available=false` if Google not connected/invalid) |
 | GET | `/public/users/:username/event-types/:slug` | `{user: {...}, eventType: {slug, title, description, durationMinutes, bookingWindowDays}}` (hidden types are reachable by direct link) |
 | GET | `/public/users/:username/event-types/:slug/slots` | query `from`, `to`, `timeZone`, `rescheduleUid?` → `SlotsResult` |
-| POST | `/public/bookings` | `{username, slug, start, name, email, notes?, timeZone, locale?, rescheduleUid?, website?}` → `201 PublicBooking` |
+| POST | `/public/bookings` | `{username, slug, start, name, email, notes?, timeZone, locale?, rescheduleUid?, website?, turnstileToken?}` → `201 PublicBooking` |
 | GET | `/public/bookings/:uid` | `PublicBooking` |
 | POST | `/public/bookings/:uid/cancel` | `{reason?}` → `PublicBooking` (cancelledBy `attendee`) |
 
 `PublicBooking { uid, title, startTime, endTime, status, meetUrl, host: {name, username, timeZone}, attendee: {name, email, timeZone}, eventType: {slug, title, durationMinutes}|null, cancellationReason, canChange: boolean }` — `canChange` = accepted and start in the future.
 
-Booking rules: `website` is a honeypot: non-empty → `400 bad_request`, nothing written. Under a per-user in-process mutex: recompute the slots of that day and require `start` to be one of them, then create the Google event, then insert the row. If Google fails, nothing is stored and the response is `503 calendar_unavailable`. `rescheduleUid`: booking must be accepted, future, same user; updates the same row (new times, `reschedule_count+1`) and patches the Google event. Cancelled or past bookings cannot be rescheduled or cancelled (409).
+Booking rules: `website` is a honeypot: non-empty → `400 bad_request`, nothing written. With `TURNSTILE_SECRET_KEY` set, create and reschedule need a `turnstileToken` that Cloudflare's siteverify accepts, else `400 captcha_failed`. Under a per-user in-process mutex, a new booking (not a reschedule) is refused with `429 booking_limit` when the attendee email (case-insensitive) already has `BOOKING_LIMIT_PER_ATTENDEE` accepted future bookings with this host, or when the host got `BOOKING_LIMIT_PER_HOUR` bookings created in the last 60 minutes (cancelled ones included). Then recompute the slots of that day and require `start` to be one of them, then create the Google event, then insert the row. If Google fails, nothing is stored and the response is `503 calendar_unavailable`. `rescheduleUid`: booking must be accepted, future, same user; updates the same row (new times, `reschedule_count+1`) and patches the Google event. Cancelled or past bookings cannot be rescheduled or cancelled (409).
 
 ## 8. Web (`apps/web`)
 
@@ -197,7 +198,8 @@ Pages:
   - `/booking/[uid]` confirmation and manage page: status, what/when (in invitee time zone with tz label), Meet link button, "Invitation sent to {email} by Google Calendar", buttons Reschedule and Cancel (dialog with reason). Cancelled state shows reason.
   - Unknown user/slug → 404 page. Host without Google → friendly "not bookable right now".
 - Footer on public pages: "Powered by VibeCal" link to the GitHub repo, plus `NEXT_PUBLIC_IMPRINT_URL` / `NEXT_PUBLIC_PRIVACY_URL` links if set.
-- Optional Umami: load `<Script src={NEXT_PUBLIC_UMAMI_SRC} data-website-id={NEXT_PUBLIC_UMAMI_WEBSITE_ID}>` only when both are set; no default IDs in code.
+- Optional Umami: load `<Script src={NEXT_PUBLIC_UMAMI_SRC} data-website-id={NEXT_PUBLIC_UMAMI_WEBSITE_ID}>` only when both are set; no default IDs in code. A `data-before-send` hook redacts booking uids (`/booking/<uid>` → `/booking/_`, `rescheduleUid` removed) from `url` and `referrer`.
+- Optional Cloudflare Turnstile: with `NEXT_PUBLIC_TURNSTILE_SITE_KEY` set at build time, the booking form loads `https://challenges.cloudflare.com/turnstile/v0/api.js` and renders the widget; submit waits for a token. Without it nothing is loaded.
 
 ## 9. CLI (`apps/cli`, bin `vibecal`)
 
@@ -222,9 +224,11 @@ Plain ESM, zero runtime dependencies, Node >= 22. Mirror `~/Coding/vibe-crm/apps
 
 ## 10. Configuration
 
-API env: `NODE_ENV`, `HOST` (default `0.0.0.0`, dev `localhost`), `PORT` (3140), `DATABASE_PATH`, `WEB_URL`, `BETTER_AUTH_SECRET` (≥ 32 chars), `BETTER_AUTH_URL` (= `WEB_URL`), `ENCRYPTION_KEY` (32 bytes base64), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_DISABLE_SIGNUP`, `GOOGLE_MODE` (`http` default | `fake`; `fake` = in-memory Google client for local development and tests: empty free/busy except fake bookings, events get `https://meet.google.com/fake-xxxx-xxx` links, OAuth connect completes instantly with `fake@example.com`; the API refuses to start with `fake` unless `NODE_ENV` is `development` or `test`). Startup fails fast with a clear message when a required value is missing in production.
+API env: `NODE_ENV`, `HOST` (default `0.0.0.0`, dev `localhost`), `PORT` (3140), `DATABASE_PATH`, `WEB_URL`, `BETTER_AUTH_SECRET` (≥ 32 chars), `BETTER_AUTH_URL` (= `WEB_URL`), `ENCRYPTION_KEY` (32 bytes base64), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_DISABLE_SIGNUP`, `CLIENT_IP_HEADER` (optional, lower-cased header name such as `cf-connecting-ip` or `x-real-ip`; default: rightmost untrusted `X-Forwarded-For` hop from Express `trust proxy` = loopback/link-local/private), `BOOKING_LIMIT_PER_ATTENDEE` (default 3), `BOOKING_LIMIT_PER_HOUR` (default 20), `TURNSTILE_SECRET_KEY` (optional), `GOOGLE_MODE` (`http` default | `fake`; `fake` = in-memory Google client for local development and tests: empty free/busy except fake bookings, events get `https://meet.google.com/fake-xxxx-xxx` links, OAuth connect completes instantly with `fake@example.com`; the API refuses to start with `fake` unless `NODE_ENV` is `development` or `test`). Startup fails fast with a clear message when a required value is missing in production. `WEB_URL` must be `https://` in production (`http://` only on `localhost`/`127.0.0.1`/`[::1]` outside production), and `BETTER_AUTH_URL` must equal `WEB_URL`.
 
-Web env: `API_URL` (build + runtime, internal), `NEXT_PUBLIC_WEB_URL` (build), optional `NEXT_PUBLIC_IMPRINT_URL`, `NEXT_PUBLIC_PRIVACY_URL`, `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID`.
+Client IP: one rule for every per-IP limit. The API resolves the IP once per request (from `CLIENT_IP_HEADER` if set and a valid IP, else Express `req.ip`) into the request header `x-vibecal-client-ip`, overwriting any client value; the Nest throttler, Better Auth (`advanced.ipAddress.ipAddressHeaders`) and the Turnstile check read only that. The web's server-side API client forwards the same header (`CLIENT_IP_HEADER`, else `X-Forwarded-For`).
+
+Web env: `API_URL` (build + runtime, internal), `NEXT_PUBLIC_WEB_URL` (build), `CLIENT_IP_HEADER` (runtime, same value as the API), optional `NEXT_PUBLIC_IMPRINT_URL`, `NEXT_PUBLIC_PRIVACY_URL`, `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (build).
 
 `.env.example` at the root lists all of them with placeholders. Real values live in `.env` files that are gitignored.
 
@@ -261,8 +265,10 @@ Ambiguities resolved while building v1. They are as binding as the sections abov
 
 - `status=upcoming` = accepted and not yet ended (`end_time > now`), `past` = accepted and ended, `cancelled` = cancelled. `cursor` is opaque (keyset on start time and id); an invalid cursor → `400`.
 - `GET /bookings/:id` and `POST /bookings/:id/cancel` also accept the booking's `uid`.
-- Reschedule (`POST /public/bookings` with `rescheduleUid`): the booking must belong to the same host (else `404`) and to the same event type (else `400`; a booking whose event type was deleted may move to any event type of the host). It changes only start, end and `reschedule_count` (plus the Google ids if the event had to be recreated). The booking's own current time is not counted as busy, neither in VibeCal nor in Google free/busy. If the Google event was deleted in Google (404/410), a new event with a new Meet link is created. The response is `201 PublicBooking`, like a new booking.
-- Cancel without a usable Google connection (none or `invalid`) still cancels the booking, without deleting a Google event. A Google outage during cancel → `503 calendar_unavailable` and nothing changes.
+- Reschedule (`POST /public/bookings` with `rescheduleUid`): the booking must belong to the same host (else `404`) and to the same event type (else `400`; a booking whose event type was deleted may move to any event type of the host). It changes only start, end and `reschedule_count` (plus the Google ids if the event had to be recreated). The booking's own current time is not counted as busy, neither in VibeCal nor in Google free/busy. If the Google event was deleted in Google (404/410), a new event is created with id and Meet `requestId` derived from `{uid}-r{reschedule_count+1}`; it gets a new Meet link, but an existing `meet_url` is never replaced by `null`. The response is `201 PublicBooking`, like a new booking.
+- Cancel without a usable Google connection (none or `invalid`) still cancels the booking, without deleting a Google event, and sets `googleSyncPending: true`; the dashboard row then says the Google event was not removed. A Google outage during cancel → `503 calendar_unavailable` and nothing changes.
+- Booking limits (`429 booking_limit`) count only rows of the host: accepted bookings with `start_time > now` for the attendee limit, all rows with `created_at` in the last hour for the hourly limit. Reschedules are not limited by them (they are still rate-limited per IP and need Turnstile when enabled).
+- The invitee's notes are stored and shown to the host (dashboard, API, CLI) but never sent to Google.
 
 ### Google
 
@@ -270,6 +276,7 @@ Ambiguities resolved while building v1. They are as binding as the sections abov
 - The target calendar is stored as the primary calendar's real id (e.g. the account email), not the literal `primary`, once the calendar list is synced. If the target disappears or loses owner/writer access on a sync, it falls back to the primary calendar.
 - Stored tokens that cannot be decrypted (e.g. changed `ENCRYPTION_KEY`) mark the connection `invalid`, like `invalid_grant`.
 - Free/busy: a `notFound` error for a single calendar is ignored (that calendar contributes no busy times); any other free/busy error → `503 calendar_unavailable`.
+- Free/busy answers are cached in memory for 60 s per host and window (slots pages). The cache is dropped on every Google event write (create, patch, recreate, delete), on `PATCH /google`, `sync-calendars`, connect, disconnect and when a connection turns `invalid`. The slot check inside a booking write always asks Google fresh.
 - `POST /google/connect` without configured OAuth client → `503 calendar_unavailable`.
 - Callback failure reasons (`/settings?google=error&reason=<code>`): `invalid_state` (missing, forged or expired state, or the user no longer exists), `sign_in_required` (no session), `session_mismatch` (signed in as another user), `access_denied` (consent declined), `oauth_error` (any other `error` from Google), `missing_code`, `missing_scope` (calendar scopes not granted), `no_refresh_token` (Google returned none and no reusable token of the same account exists), `exchange_failed` (token exchange, userinfo or calendar list failed), `not_configured` (no OAuth client).
 

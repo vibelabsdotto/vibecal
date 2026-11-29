@@ -53,12 +53,16 @@ VibeCal asks for offline access with `prompt=consent`, so Google issues a refres
 
 | Variable | Required in production | Meaning |
 | --- | --- | --- |
-| `WEB_URL` | yes | Public web origin, e.g. `https://cal.example.com`. Used for CORS, Better Auth, booking and manage links, Google event descriptions and the OAuth redirect URI. Compose also passes it to the web build as `NEXT_PUBLIC_WEB_URL`. |
+| `WEB_URL` | yes | Public web origin, e.g. `https://cal.example.com`; must be `https://` in production. Used for CORS, Better Auth, booking and manage links, Google event descriptions and the OAuth redirect URI. Compose also passes it to the web build as `NEXT_PUBLIC_WEB_URL`. |
 | `BETTER_AUTH_SECRET` | yes | Session signing secret, at least 32 characters (`openssl rand -base64 32`). Also the key from which the OAuth `state` signature key is derived. Changing it signs everyone out. |
 | `ENCRYPTION_KEY` | yes | 32 bytes, base64 (`openssl rand -base64 32`). Encrypts stored Google tokens (AES-256-GCM). Changing it makes stored tokens unreadable; affected connections turn `invalid` and hosts must reconnect. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | set both or neither | The Web OAuth client. Without them the API starts, but connecting Google answers `503 calendar_unavailable` ("Google OAuth is not configured"), so nobody can be booked. |
 | `AUTH_DISABLE_SIGNUP` | no (compose default `true`) | `true` closes sign-up once the first user exists. The first sign-up always works on an empty instance. `false` keeps sign-up open for everyone. |
-| `BETTER_AUTH_URL` | no (defaults to `WEB_URL`) | Better Auth base URL. Keep it equal to `WEB_URL`; auth is served through the web origin. |
+| `BETTER_AUTH_URL` | no (defaults to `WEB_URL`) | Better Auth base URL. Must equal `WEB_URL` (the API refuses to start otherwise); auth is served through the web origin. |
+| `CLIENT_IP_HEADER` | no (recommended behind Cloudflare) | Request header that carries the visitor IP for all rate limits, e.g. `cf-connecting-ip`. Set the same value on `web`. See [Client IP and rate limits](#client-ip-and-rate-limits). |
+| `BOOKING_LIMIT_PER_ATTENDEE` | no (default `3`) | Accepted future bookings one attendee email may hold per host. More → `429 booking_limit`. |
+| `BOOKING_LIMIT_PER_HOUR` | no (default `20`) | Bookings created per host in a rolling hour, cancelled ones included. More → `429 booking_limit`. |
+| `TURNSTILE_SECRET_KEY` | no | Cloudflare Turnstile secret. With it (and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` on the web build) create and reschedule need a solved captcha (`400 captcha_failed`). |
 | `NODE_ENV` | set by compose | `production` in compose. Production refuses to start when `WEB_URL`, `BETTER_AUTH_SECRET` or `ENCRYPTION_KEY` is missing or invalid, and lists every problem. |
 | `HOST`, `PORT` | set by compose | Bind address and port, `0.0.0.0:3140`. |
 | `DATABASE_PATH` | set by compose | `/data/vibecal.sqlite` on the `vibecal-data` volume. |
@@ -71,7 +75,9 @@ VibeCal asks for offline access with `prompt=consent`, so Google issues a refres
 | `API_URL` | build + runtime | Internal API origin. The `/api/*` rewrite is resolved at build time; server-side rendering reads it at runtime. Compose sets `http://api:3140` for both; you only change it if you rename the service. |
 | `NEXT_PUBLIC_WEB_URL` | build | Public origin for absolute links in the browser bundle. Compose fills it from `WEB_URL`. |
 | `NEXT_PUBLIC_IMPRINT_URL`, `NEXT_PUBLIC_PRIVACY_URL` | build, optional | Footer links on public booking pages (shown only when set). |
-| `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build, optional | Umami analytics; the script loads only when both are set. |
+| `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build, optional | Umami analytics; the script loads only when both are set. Booking uids are redacted from every event (`/booking/_`, no `rescheduleUid`). |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | build, optional | Cloudflare Turnstile site key; the booking form shows the widget and loads `challenges.cloudflare.com` only when set. Set `TURNSTILE_SECRET_KEY` on `api` as well. |
+| `CLIENT_IP_HEADER` | runtime, optional | Same value as on `api`; server-side rendering forwards this header to the API. |
 
 ## First start
 
@@ -95,7 +101,23 @@ curl -s https://cal.example.com/api/health    # {"ok":true,"db":true}
 
 Health checks: `api` answers `GET /api/health` with `{"ok":true,"db":true}`; `web` answers `GET /health` without calling the API. Both images run as the non-root `node` user.
 
-Rate limits are per client IP: public booking writes 10/min, other public endpoints 120/min. The API trusts `X-Forwarded-For` from private networks, so make sure your proxy sets it.
+## Client IP and rate limits
+
+Rate limits are per client IP: public booking writes 10/min, other public endpoints 120/min, plus Better Auth's own sign-in limits. All of them use one rule, chosen by `CLIENT_IP_HEADER` (set it on `api` and `web`):
+
+- **Unset (default):** the API takes the rightmost `X-Forwarded-For` hop that is not a loopback, link-local or private address. That is right when your own proxy is the only hop in front of VibeCal and appends the real client address. Behind a CDN such as Cloudflare it is the CDN's edge address, so many visitors share one bucket.
+- **`cf-connecting-ip`:** behind Cloudflare. Cloudflare overwrites this header with the visitor IP, and a rotated or spoofed `X-Forwarded-For` no longer changes the bucket. It is only trustworthy when the origin accepts **only Cloudflare traffic**: restrict ports 80/443 of the host (or the Traefik/Coolify entrypoint) to [Cloudflare's IP ranges](https://www.cloudflare.com/ips/), or use a Cloudflare Tunnel. Otherwise anyone can reach the origin directly and send any `CF-Connecting-IP`.
+- **`x-real-ip`** (or another header): behind a proxy that sets the header itself and overwrites any client value.
+
+The resolved IP is written by the API into an internal header that it overwrites on every request, so clients cannot set it.
+
+## Abuse protection for booking pages
+
+Every booking makes Google send an invitation from the host's account, so public booking pages are guarded:
+
+- Per host, one attendee email can hold at most `BOOKING_LIMIT_PER_ATTENDEE` (3) upcoming bookings, and at most `BOOKING_LIMIT_PER_HOUR` (20) bookings are created per hour, cancelled ones included. Beyond that the API answers `429 booking_limit`.
+- The invitee's notes never go into the Google invitation (only into VibeCal), and URLs, e-mail addresses and line breaks are removed from the name before it becomes the event title.
+- Optional Cloudflare Turnstile: create a widget in the Cloudflare dashboard (*Turnstile → Add widget*, hostname = your `WEB_URL` host), then set `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (web **build** argument, rebuild) and `TURNSTILE_SECRET_KEY` (api runtime). With both unset nothing changes.
 
 ## Coolify
 
@@ -103,6 +125,7 @@ VibeCal deploys on Coolify as one resource:
 
 - Build pack **Docker Compose**, compose file `docker-compose.yaml` from the repository root.
 - Assign the domain (e.g. `https://cal.example.com`) to the service **`web`**, port **3000**. Do not expose `api`.
+- Behind Cloudflare, set `CLIENT_IP_HEADER=cf-connecting-ip` and allow only Cloudflare's IP ranges to the server's ports 80/443 (see [Client IP and rate limits](#client-ip-and-rate-limits)).
 - Set the environment variables in Coolify. `WEB_URL` and every `NEXT_PUBLIC_*` value are **build arguments** of the web image (and `API_URL` is fixed in the compose file at build time), so they must be available at build time: mark them as build variables, and redeploy with a rebuild after changing them.
 - The `vibecal-data` volume is persistent across deploys. Keep a single replica.
 - Add `${WEB_URL}/api/v1/google/callback` as redirect URI in the Google OAuth client for the Coolify domain.
