@@ -78,7 +78,7 @@ VibeCal asks for offline access with `prompt=consent`, so Google issues a refres
 | `API_URL` | build + runtime | Internal API origin. The `/api/*` rewrite is resolved at build time; server-side rendering reads it at runtime. Compose sets `http://api:3140` for both; you only change it if you rename the service. |
 | `NEXT_PUBLIC_WEB_URL` | build | Public origin for absolute links in the browser bundle. Compose fills it from `WEB_URL`. |
 | `NEXT_PUBLIC_IMPRINT_URL`, `NEXT_PUBLIC_PRIVACY_URL` | build, optional | Footer links on public booking pages (shown only when set). |
-| `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | build, optional | Umami analytics; the script loads only when both are set. Booking uids are redacted from every event (`/booking/_`, no `rescheduleUid`). |
+| `NEXT_PUBLIC_OPENPANEL_CLIENT_ID` | build, optional | Public OpenPanel ID for `https://openpanel.vibelabs.to/api`. Empty disables analytics. No current route qualifies, even with an ID. |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | build, optional | Cloudflare Turnstile site key; the booking form shows the widget and loads `challenges.cloudflare.com` only when set. Set `TURNSTILE_SECRET_KEY` on `api` as well. |
 | `CLIENT_IP_HEADER` | runtime, optional | Same value as on `api`; server-side rendering forwards this header to the API. |
 

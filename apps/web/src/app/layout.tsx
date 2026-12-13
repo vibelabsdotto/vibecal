@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { OpenPanelViews } from "@/components/openpanel";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Umami } from "@/components/umami";
 import { getRequestLocale } from "@/i18n/server";
-import { umami } from "@/lib/env";
 import "./globals.css";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
@@ -23,7 +22,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <ThemeProvider>
           <TooltipProvider>{children}</TooltipProvider>
         </ThemeProvider>
-        {umami && <Umami src={umami.src} websiteId={umami.websiteId} />}
+        {process.env.NEXT_PUBLIC_OPENPANEL_CLIENT_ID?.trim() && <OpenPanelViews />}
       </body>
     </html>
   );

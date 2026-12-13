@@ -4,6 +4,10 @@ Shared vocabulary for runtime verification. A feature counts as done when its ac
 
 Derived from `apps/web/src/app`, `apps/web/src/components`, the controllers in `apps/api/src` and `apps/cli/lib/commands`. When you add a route, tab, controller or CLI group, update this file in the same change.
 
+## Website analytics
+
+With and without a dummy NEXT_PUBLIC_OPENPANEL_CLIENT_ID, navigate sign-in → sign-up → sign-in and visit fake username, slug and booking URLs with queries. Expect zero OpenPanel requests. The web analytics tests exercise synthetic eligible paths with a mocked transport.
+
 ## Local setup for verification
 
 ```sh

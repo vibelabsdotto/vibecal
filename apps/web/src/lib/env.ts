@@ -15,12 +15,6 @@ export function webUrl(): string {
 export const imprintUrl = process.env.NEXT_PUBLIC_IMPRINT_URL || null;
 export const privacyUrl = process.env.NEXT_PUBLIC_PRIVACY_URL || null;
 
-/** Umami is loaded only when both values are set. */
-export const umami =
-  process.env.NEXT_PUBLIC_UMAMI_SRC && process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID
-    ? { src: process.env.NEXT_PUBLIC_UMAMI_SRC, websiteId: process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID }
-    : null;
-
 /** Cloudflare Turnstile on the booking form; enabled only when set (the API then needs TURNSTILE_SECRET_KEY). */
 export const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || null;
 
