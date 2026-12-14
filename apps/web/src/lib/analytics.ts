@@ -1,34 +1,39 @@
-/**
- * Umami must never receive booking uids: they are the only secret of a
- * booking's manage page (`/booking/<uid>`, `?rescheduleUid=<uid>`). The
- * Umami script calls `window[data-before-send]` for every payload, so the
- * redaction also covers client-side navigations.
- */
-export const UMAMI_BEFORE_SEND = "vibecalUmamiBeforeSend";
+// The root redirects. Auth, account and public booking routes are all sensitive.
+export const publicPages: readonly string[] = [];
 
-const BASE = "https://redact.invalid";
+export function createPageTracker(clientId: string, pages: readonly string[]) {
+  let previous: string | undefined;
+  let navigation = 0;
 
-/** `url` with `/booking/<uid>` replaced by `/booking/_` and `rescheduleUid` removed. */
-export function redactAnalyticsUrl(url: string): string {
-  if (!url) return url;
-  let parsed: URL;
-  try {
-    parsed = new URL(url, BASE);
-  } catch {
-    return "";
-  }
-  parsed.pathname = parsed.pathname.replace(/^\/booking\/[^/]+/, "/booking/_");
-  parsed.searchParams.delete("rescheduleUid");
-  const absolute = /^[a-z][a-z0-9+.-]*:/i.test(url);
-  return absolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
-}
+  return async function visit(pathname: string) {
+    if (!clientId || previous === pathname) return;
+    previous = pathname;
+    const current = ++navigation;
+    const page = pages.find((candidate) => candidate === pathname);
+    if (!page) return;
 
-type UmamiPayload = Record<string, unknown> & { url?: unknown; referrer?: unknown };
+    function permitted() {
+      const browser: Navigator & { globalPrivacyControl?: boolean } = navigator;
+      return (
+        current === navigation &&
+        window.top === window &&
+        location.pathname === page &&
+        !location.search &&
+        !location.hash &&
+        !browser.globalPrivacyControl &&
+        browser.doNotTrack !== "1"
+      );
+    }
 
-/** Umami `data-before-send` hook. */
-export function umamiBeforeSend(_type: string, payload: UmamiPayload): UmamiPayload {
-  const redacted = { ...payload };
-  if (typeof redacted.url === "string") redacted.url = redactAnalyticsUrl(redacted.url);
-  if (typeof redacted.referrer === "string") redacted.referrer = redactAnalyticsUrl(redacted.referrer);
-  return redacted;
+    if (!permitted()) return;
+    // The full web client automatically attaches document.referrer and location.href.
+    const { OpenPanelBase } = await import("@openpanel/web");
+    if (!permitted()) return;
+    const client = new OpenPanelBase({
+      clientId,
+      apiUrl: "https://openpanel.vibelabs.to/api",
+      sdk: "web",
+    });
+    await client.track("screen_view", { __path: page });
+  };
 }

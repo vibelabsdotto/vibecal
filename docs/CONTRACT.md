@@ -227,7 +227,7 @@ Pages:
   - `/booking/[uid]` confirmation and manage page: status, what/when (in invitee time zone with tz label), Meet link button, "Invitation sent to {email} by Google Calendar", buttons Reschedule and Cancel (dialog with reason). Cancelled state shows reason.
   - Unknown user/slug → 404 page. Host without Google → friendly "not bookable right now".
 - Footer on public pages: "Powered by VibeCal" link to the GitHub repo, plus `NEXT_PUBLIC_IMPRINT_URL` / `NEXT_PUBLIC_PRIVACY_URL` links if set.
-- Optional Umami: load `<Script src={NEXT_PUBLIC_UMAMI_SRC} data-website-id={NEXT_PUBLIC_UMAMI_WEBSITE_ID}>` only when both are set; no default IDs in code. A `data-before-send` hook redacts booking uids (`/booking/<uid>` → `/booking/_`, `rescheduleUid` removed) from `url` and `referrer`.
+- Optional OpenPanel at `https://openpanel.vibelabs.to/api`: only manual screen views of explicitly approved, non-personal public pages. No current route qualifies. Never include auth, redirects, calendars, bookings, usernames, slugs, queries, fragments, referrers, form data or identity. Respect browser opt-outs. No automatic capture or replay.
 - Optional Cloudflare Turnstile: with `NEXT_PUBLIC_TURNSTILE_SITE_KEY` set at build time, the booking form loads `https://challenges.cloudflare.com/turnstile/v0/api.js` and renders the widget; submit waits for a token. Without it nothing is loaded.
 
 ## 9. CLI (`apps/cli`, bin `vibecal`)
@@ -258,7 +258,7 @@ API env: `NODE_ENV`, `HOST` (default `0.0.0.0`, dev `localhost`), `PORT` (3140),
 
 Client IP: one rule for every per-IP limit. The API resolves the IP once per request (from `CLIENT_IP_HEADER` if set and a valid IP, else Express `req.ip`) into the request header `x-vibecal-client-ip`, overwriting any client value; the Nest throttler, Better Auth (`advanced.ipAddress.ipAddressHeaders`) and the Turnstile check read only that. The web's server-side API client forwards the same header (`CLIENT_IP_HEADER`, else `X-Forwarded-For`).
 
-Web env: `API_URL` (build + runtime, internal), `NEXT_PUBLIC_WEB_URL` (build), `CLIENT_IP_HEADER` (runtime, same value as the API), optional `NEXT_PUBLIC_IMPRINT_URL`, `NEXT_PUBLIC_PRIVACY_URL`, `NEXT_PUBLIC_UMAMI_SRC`, `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (build).
+Web env: `API_URL` (build + runtime, internal), `NEXT_PUBLIC_WEB_URL` (build), `CLIENT_IP_HEADER` (runtime, same value as the API), optional `NEXT_PUBLIC_IMPRINT_URL`, `NEXT_PUBLIC_PRIVACY_URL`, `NEXT_PUBLIC_OPENPANEL_CLIENT_ID`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (build).
 
 `.env.example` at the root lists all of them with placeholders. Real values live in `.env` files that are gitignored.
 
